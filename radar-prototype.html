@@ -193,6 +193,23 @@
       };
     }
 
+    function inspectRayAzimuths(file) {
+      const how = file.get("dataset1/how");
+      return how.keys()
+        .filter(name => /^(start|stop)azA$/i.test(name))
+        .map(name => {
+          const dataset = how.get(name);
+          const values = Array.from(dataset.value, Number);
+          return {
+            name,
+            shape: dataset.shape,
+            count: values.length,
+            firstValues: values.slice(0, 6),
+            lastValues: values.slice(-6)
+          };
+        });
+    }
+
     button.addEventListener("click", async () => {
       button.disabled = true;
       result.textContent = "";
@@ -201,7 +218,7 @@
       let file;
 
       try {
-        status.textContent = "1/4 — Requesting recent Bilogora scan metadata…";
+        status.textContent = "1/6 — Requesting recent Bilogora scan metadata…";
         const end = new Date();
         const start = new Date(end.getTime() - 60 * 60 * 1000);
         apiUrl.search = new URLSearchParams({
@@ -223,14 +240,14 @@
           throw new Error("No recent ODIM download link was returned for Bilogora.");
         }
 
-        status.textContent = `2/4 — ${scanCount} scan metadata entries found. Downloading volume…`;
+        status.textContent = `2/6 — ${scanCount} scan metadata entries found. Downloading volume…`;
         const volumeResponse = await fetch(download.href);
         if (!volumeResponse.ok) {
           throw new Error(`ODIM download failed (HTTP ${volumeResponse.status}).`);
         }
         const bytes = new Uint8Array(await volumeResponse.arrayBuffer());
 
-        status.textContent = "3/4 — Loading the HDF5 reader…";
+        status.textContent = "3/6 — Loading the HDF5 reader…";
         h5wasm = await import(
           "https://cdn.jsdelivr.net/npm/h5wasm@latest/dist/esm/hdf5_hl.js"
         );
@@ -240,10 +257,15 @@
         h5wasm.FS.writeFile(filename, bytes);
         file = new h5wasm.File(filename, "r");
 
-        status.textContent = "4/5 — Reading sweep and quantity metadata…";
+        status.textContent = "4/6 — Reading sweep and quantity metadata…";
         const report = describeVolume(file);
-        status.textContent = "5/5 — Decoding DBZH values for the lowest sweep…";
+        status.textContent = "5/6 — Decoding DBZH values for the lowest sweep…";
         const dbzhFirstSweep = decodeLowestDbzhSweep(file);
+        status.textContent = "6/6 — Reading first-sweep ray azimuths…";
+        const rayAzimuths = inspectRayAzimuths(file);
+        const rayAzimuthStatus = rayAzimuths.length
+          ? "Ray azimuth arrays found."
+          : "No start/stop azimuth arrays found in the first sweep.";
         result.textContent = JSON.stringify({
           scanMetadataEntries: scanCount,
           selectedScanTime: download.href.match(/@(\d{8}T\d{4})@/)?.[1] || null,
@@ -253,9 +275,11 @@
             bytes[3] === 0x46 && bytes[4] === 0x0d && bytes[5] === 0x0a &&
             bytes[6] === 0x1a && bytes[7] === 0x0a,
           dbzhFirstSweep,
+          rayAzimuths,
+          rayAzimuthStatus,
           ...report
         }, (_, value) => typeof value === "bigint" ? value.toString() : value, 2);
-        status.textContent = "Done — HDF5 metadata and lowest-sweep DBZH values were read.";
+        status.textContent = `Done — DBZH values read. ${rayAzimuthStatus}`;
       } catch (error) {
         status.textContent = "The diagnostic stopped with an error.";
         result.textContent = error instanceof Error ? error.stack || error.message : String(error);
