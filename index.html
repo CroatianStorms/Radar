@@ -1107,7 +1107,8 @@
     const mapPreferenceKeys = {
       style: "croatian-storms-map-style",
       terrainEnabled: "croatian-storms-terrain-enabled",
-      terrainStrength: "croatian-storms-terrain-strength"
+      terrainStrength: "croatian-storms-terrain-strength",
+      bilogoraRadarEnabled: "croatian-storms-bilogora-radar-enabled"
     };
     const storedMapStyle = localStorage.getItem(mapPreferenceKeys.style);
     const storedTerrainEnabled = localStorage.getItem(mapPreferenceKeys.terrainEnabled);
@@ -1249,11 +1250,13 @@
     const bilogoraRadarToggle = document.getElementById("bilogora-radar-toggle");
     const bilogoraRadarRefresh = document.getElementById("bilogora-radar-refresh");
     const bilogoraRadarStatus = document.getElementById("bilogora-radar-status");
-    let bilogoraRadarEnabled = false;
+    let bilogoraRadarEnabled = localStorage.getItem(mapPreferenceKeys.bilogoraRadarEnabled) === "true";
     let bilogoraRadarImageUrl = null;
     let bilogoraRadarCoordinates = null;
     let bilogoraRadarScanTime = null;
     let bilogoraRadarLoading = false;
+    bilogoraRadarToggle.setAttribute("aria-pressed", String(bilogoraRadarEnabled));
+    bilogoraRadarRefresh.disabled = !bilogoraRadarEnabled;
 
     function radarGetAttributeValues(group) {
       return Object.fromEntries(
@@ -1596,12 +1599,22 @@
       }
     }
 
+    function handleBilogoraRadarLoadFailure(error) {
+      console.error("Could not load Bilogora radar data.", error);
+      bilogoraRadarEnabled = false;
+      localStorage.setItem(mapPreferenceKeys.bilogoraRadarEnabled, "false");
+      bilogoraRadarToggle.setAttribute("aria-pressed", "false");
+      bilogoraRadarRefresh.disabled = true;
+      bilogoraRadarStatus.textContent = `Neuspjelo učitavanje radara: ${error.message}`;
+    }
+
     bilogoraRadarToggle.addEventListener("click", function () {
       if (bilogoraRadarLoading) {
         return;
       }
       bilogoraRadarEnabled = bilogoraRadarToggle.getAttribute("aria-pressed") !== "true";
       bilogoraRadarToggle.setAttribute("aria-pressed", String(bilogoraRadarEnabled));
+      localStorage.setItem(mapPreferenceKeys.bilogoraRadarEnabled, String(bilogoraRadarEnabled));
       bilogoraRadarRefresh.disabled = !bilogoraRadarEnabled;
       if (!bilogoraRadarEnabled) {
         removeBilogoraRadarLayer();
@@ -1614,13 +1627,7 @@
           `Bilogora · ${bilogoraRadarScanTime.replace("T", " ").replace(":00.000Z", " UTC")}`;
         return;
       }
-      fetchBilogoraRadar().catch(function (error) {
-        console.error("Could not load Bilogora radar data.", error);
-        bilogoraRadarEnabled = false;
-        bilogoraRadarToggle.setAttribute("aria-pressed", "false");
-        bilogoraRadarRefresh.disabled = true;
-        bilogoraRadarStatus.textContent = `Neuspjelo učitavanje radara: ${error.message}`;
-      });
+      fetchBilogoraRadar().catch(handleBilogoraRadarLoadFailure);
     });
 
     bilogoraRadarRefresh.addEventListener("click", function () {
@@ -2612,6 +2619,10 @@
     document.getElementById("zoom-out").addEventListener("click", function () {
       map.zoomOut({ duration: 350 });
     });
+
+    if (bilogoraRadarEnabled) {
+      fetchBilogoraRadar().catch(handleBilogoraRadarLoadFailure);
+    }
     }
 
     initializeMap().catch(function (error) {
