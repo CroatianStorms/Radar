@@ -1245,6 +1245,8 @@
     let bilogoraRadarEnabled = localStorage.getItem(mapPreferenceKeys.bilogoraRadarEnabled) === "true";
     let bilogoraRadarImageUrl = null;
     let bilogoraRadarCoordinates = null;
+    let bilogoraRadarSourceImageUrl = null;
+    let bilogoraRadarSourceCoordinates = null;
     let bilogoraRadarScanTime = null;
     let bilogoraRadarLastSuccessStatus = null;
     let bilogoraRadarLoading = false;
@@ -1470,6 +1472,8 @@
       if (map.getSource(bilogoraRadarSourceId)) {
         map.removeSource(bilogoraRadarSourceId);
       }
+      bilogoraRadarSourceImageUrl = null;
+      bilogoraRadarSourceCoordinates = null;
     }
 
     function syncBilogoraRadarLayer() {
@@ -1477,18 +1481,26 @@
         !bilogoraRadarCoordinates || !map.isStyleLoaded()) {
         return;
       }
-      const radarSource = map.getSource(bilogoraRadarSourceId);
+      let radarSource = map.getSource(bilogoraRadarSourceId);
+      const radarCoordinates = JSON.stringify(bilogoraRadarCoordinates);
+      if (radarSource && (
+        bilogoraRadarSourceImageUrl !== bilogoraRadarImageUrl ||
+        bilogoraRadarSourceCoordinates !== radarCoordinates
+      )) {
+        if (map.getLayer(bilogoraRadarLayerId)) {
+          map.removeLayer(bilogoraRadarLayerId);
+        }
+        map.removeSource(bilogoraRadarSourceId);
+        radarSource = null;
+      }
       if (!radarSource) {
         map.addSource(bilogoraRadarSourceId, {
           type: "image",
           url: bilogoraRadarImageUrl,
           coordinates: bilogoraRadarCoordinates
         });
-      } else {
-        radarSource.updateImage({
-          url: bilogoraRadarImageUrl,
-          coordinates: bilogoraRadarCoordinates
-        });
+        bilogoraRadarSourceImageUrl = bilogoraRadarImageUrl;
+        bilogoraRadarSourceCoordinates = radarCoordinates;
       }
       if (!map.getLayer(bilogoraRadarLayerId)) {
         const styleLayers = map.getStyle().layers || [];
