@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bilogora radar data test</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
   <style>
     :root {
       color-scheme: dark;
@@ -40,6 +41,18 @@
       min-height: 1.5em;
     }
 
+    #map {
+      width: 100%;
+      height: min(65vh, 560px);
+      min-height: 360px;
+      margin: 18px 0;
+      border: 1px solid #354239;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .legend { font-size: .9rem; }
+
     pre {
       overflow: auto;
       padding: 16px;
@@ -56,12 +69,15 @@
   <h1>Bilogora ODIM/HDF5 diagnostic</h1>
   <p>
     This isolated test fetches a recent Bilogora radar volume and reads its
-    HDF5 groups and metadata in the browser. It does not change or draw on the map.
+    HDF5 data in the browser, then previews the lowest DBZH sweep on a separate map.
   </p>
   <button id="load-button" type="button">Read latest available volume</button>
   <p id="status" role="status" aria-live="polite">Ready.</p>
+  <div id="map" aria-label="Bilogora radar reflectivity preview"></div>
+  <p class="legend">DBZH preview: blue below 0 dBZ, green 0–10 dBZ, yellow 10–20 dBZ, orange above 20 dBZ.</p>
   <pre id="result">No file read yet.</pre>
 
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script type="module">
     const apiUrl = new URL(
       "https://api.meteogate.eu/eu-eumetnet-weather-radar/collections/observations/locations/0-191-0-hrbil"
@@ -69,6 +85,13 @@
     const button = document.querySelector("#load-button");
     const status = document.querySelector("#status");
     const result = document.querySelector("#result");
+    const map = new maplibregl.Map({
+      container: "map",
+      style: "https://tiles.openfreemap.org/styles/dark",
+      center: [17.2, 45.8835],
+      zoom: 5.5
+    });
+    const mapLoaded = new Promise(resolve => map.once("load", resolve));
 
     function getAttributeValues(group) {
       return Object.fromEntries(
@@ -193,29 +216,232 @@
       };
     }
 
-    function inspectAzimuthAttributes(group, source) {
-      return Object.entries(getAttributeValues(group))
-        .filter(([name]) => /^(start|stop)azA$/i.test(name))
-        .map(([name, value]) => {
-          const values = Array.isArray(value) || ArrayBuffer.isView(value)
-            ? Array.from(value, Number)
-            : [];
-          return {
-            source,
-            name,
-            count: values.length,
-            firstValues: values.slice(0, 6),
-            lastValues: values.slice(-6)
-          };
-        })
-        .filter(attribute => attribute.count > 0);
+    function readRayAzimuths(file, rayCount) {
+      for (const [path, source] of [
+        ["dataset1/how", "dataset1/how attributes"],
+        ["how", "volume how attributes"]
+      ]) {
+        const attrs = getAttributeValues(file.get(path));
+        const start = attrs.startazA;
+        const stop = attrs.stopazA;
+        const isArray = value => Array.isArray(value) || ArrayBuffer.isView(value);
+        if (!isArray(start) || start.length !== rayCount) continue;
+
+        const starts = Array.from(start, Number);
+        let stops;
+        if (isArray(stop) && stop.length === rayCount) {
+          stops = Array.from(stop, Number);
+        } else {
+          stops = starts.map((angle, index) => {
+            const next = starts[(index + 1) % rayCount];
+            return next < angle ? next + 360 : next;
+          });
+        }
+
+        return { starts, stops, source };
+      }
+
+      const step = 360 / rayCount;
+      return {
+        starts: Array.from({ length: rayCount }, (_, index) => index * step),
+        stops: Array.from({ length: rayCount }, (_, index) => (index + 1) * step),
+        source: "uniform fallback from ray count"
+      };
     }
 
-    function inspectRayAzimuths(file) {
-      return [
-        ...inspectAzimuthAttributes(file.get("dataset1/how"), "dataset1/how"),
-        ...inspectAzimuthAttributes(file.get("how"), "how")
-      ];
+    function summarizeRayAzimuths(geometry) {
+      return {
+        source: geometry.source,
+        count: geometry.starts.length,
+        firstStartValues: geometry.starts.slice(0, 6),
+        firstStopValues: geometry.stops.slice(0, 6),
+        lastStartValues: geometry.starts.slice(-6),
+        lastStopValues: geometry.stops.slice(-6)
+      };
+    }
+
+    function destinationPoint(latitude, longitude, bearingDegrees, distanceMeters) {
+      const earthRadius = 6371008.8;
+      const bearing = bearingDegrees * Math.PI / 180;
+      const angularDistance = distanceMeters / earthRadius;
+      const lat1 = latitude * Math.PI / 180;
+      const lon1 = longitude * Math.PI / 180;
+      const lat2 = Math.asin(
+        Math.sin(lat1) * Math.cos(angularDistance) +
+        Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearing)
+      );
+      const lon2 = lon1 + Math.atan2(
+        Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(lat1),
+        Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2)
+      );
+      return [lon2 * 180 / Math.PI, lat2 * 180 / Math.PI];
+    }
+
+    function mercatorX(longitude) {
+      return (longitude + 180) / 360;
+    }
+
+    function mercatorY(latitude) {
+      const limitedLatitude = Math.max(-85.05112878, Math.min(85.05112878, latitude));
+      const radians = limitedLatitude * Math.PI / 180;
+      return 0.5 - Math.log((1 + Math.sin(radians)) / (1 - Math.sin(radians))) / (4 * Math.PI);
+    }
+
+    function dbzhColor(dbzh) {
+      if (dbzh < 0) return "rgba(70, 165, 255, 0.62)";
+      if (dbzh < 10) return "rgba(40, 220, 125, 0.7)";
+      if (dbzh < 20) return "rgba(244, 224, 55, 0.76)";
+      if (dbzh < 35) return "rgba(255, 150, 45, 0.82)";
+      return "rgba(240, 65, 65, 0.88)";
+    }
+
+    async function renderLowestDbzhSweep(file, azimuths) {
+      await mapLoaded;
+      const sweep = file.get("dataset1");
+      const location = getAttributeValues(file.get("where"));
+      const sweepWhere = getAttributeValues(sweep.get("where"));
+      const dbzhName = sweep.keys().find(name =>
+        getAttributeValues(sweep.get(name).get("what")).quantity === "DBZH"
+      );
+      if (!dbzhName) throw new Error("Cannot render the lowest-sweep DBZH dataset.");
+
+      const dbzhGroup = sweep.get(dbzhName);
+      const dbzhMetadata = getAttributeValues(dbzhGroup.get("what"));
+      const data = dbzhGroup.get("data");
+      const rawValues = data.value;
+      const [rayCount, binsPerRay] = data.shape;
+      const rangeMetadata = sweepWhere;
+      const volumeAttrs = getAttributeValues(file);
+      const conventions = String(volumeAttrs.Conventions || "");
+      const rangeStartScale = conventions.indexOf("V2_4") >= 0 ? 1 : 1000;
+      const rangeStartMeters = Number(rangeMetadata.rstart) * rangeStartScale;
+      const rangeScaleMeters = Number(rangeMetadata.rscale);
+      const maximumRangeMeters = rangeStartMeters + binsPerRay * rangeScaleMeters;
+      const gain = Number(dbzhMetadata.gain);
+      const offset = Number(dbzhMetadata.offset);
+      const noData = Number(dbzhMetadata.nodata);
+      const undetect = Number(dbzhMetadata.undetect);
+      if (![location.lat, location.lon, rangeStartMeters, rangeScaleMeters,
+        gain, offset, noData, undetect].every(value => Number.isFinite(Number(value)))) {
+        throw new Error("Required radar location, range, or DBZH scaling metadata is invalid.");
+      }
+      if (azimuths.starts.length !== rayCount || azimuths.stops.length !== rayCount) {
+        throw new Error("Ray azimuth count does not match the DBZH sweep.");
+      }
+
+      const boundaryPoints = [];
+      for (let ray = 0; ray < rayCount; ray++) {
+        boundaryPoints.push(
+          destinationPoint(location.lat, location.lon, azimuths.starts[ray], maximumRangeMeters),
+          destinationPoint(location.lat, location.lon, azimuths.stops[ray], maximumRangeMeters)
+        );
+      }
+      const longitudes = boundaryPoints.map(point => point[0]);
+      const latitudes = boundaryPoints.map(point => point[1]);
+      const west = Math.min(...longitudes);
+      const east = Math.max(...longitudes);
+      const south = Math.min(...latitudes);
+      const north = Math.max(...latitudes);
+      const padding = 0.015;
+      const paddedWest = west - (east - west) * padding;
+      const paddedEast = east + (east - west) * padding;
+      const paddedSouth = south - (north - south) * padding;
+      const paddedNorth = north + (north - south) * padding;
+      const left = mercatorX(paddedWest);
+      const right = mercatorX(paddedEast);
+      const top = mercatorY(paddedNorth);
+      const bottom = mercatorY(paddedSouth);
+      const width = 1024;
+      const height = Math.round(width * (bottom - top) / (right - left));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Could not create a radar canvas.");
+
+      function pixelFor(longitude, latitude) {
+        return [
+          (mercatorX(longitude) - left) / (right - left) * width,
+          (mercatorY(latitude) - top) / (bottom - top) * height
+        ];
+      }
+
+      function gateCorner(bearing, rangeMeters) {
+        const [longitude, latitude] = destinationPoint(
+          location.lat,
+          location.lon,
+          bearing,
+          rangeMeters
+        );
+        return pixelFor(longitude, latitude);
+      }
+
+      let drawnGates = 0;
+      for (let ray = 0; ray < rayCount; ray++) {
+        let startAzimuth = azimuths.starts[ray];
+        let stopAzimuth = azimuths.stops[ray];
+        if (stopAzimuth < startAzimuth) stopAzimuth += 360;
+
+        for (let bin = 0; bin < binsPerRay; bin++) {
+          const raw = Number(rawValues[ray * binsPerRay + bin]);
+          if (raw === noData || raw === undetect) continue;
+
+          const dbzh = raw * gain + offset;
+          const innerRange = rangeStartMeters + bin * rangeScaleMeters;
+          const outerRange = innerRange + rangeScaleMeters;
+          const corners = [
+            gateCorner(startAzimuth, innerRange),
+            gateCorner(startAzimuth, outerRange),
+            gateCorner(stopAzimuth, outerRange),
+            gateCorner(stopAzimuth, innerRange)
+          ];
+          context.beginPath();
+          context.moveTo(corners[0][0], corners[0][1]);
+          for (const [x, y] of corners.slice(1)) context.lineTo(x, y);
+          context.closePath();
+          context.fillStyle = dbzhColor(dbzh);
+          context.fill();
+          drawnGates++;
+        }
+      }
+
+      const sourceId = "bilogora-radar-image";
+      const layerId = "bilogora-radar-layer";
+      if (map.getLayer(layerId)) map.removeLayer(layerId);
+      if (map.getSource(sourceId)) map.removeSource(sourceId);
+      map.addSource(sourceId, {
+        type: "image",
+        url: canvas.toDataURL("image/png"),
+        coordinates: [
+          [paddedWest, paddedNorth],
+          [paddedEast, paddedNorth],
+          [paddedEast, paddedSouth],
+          [paddedWest, paddedSouth]
+        ]
+      });
+      map.addLayer({
+        id: layerId,
+        type: "raster",
+        source: sourceId,
+        paint: { "raster-opacity": 0.85 }
+      });
+      map.fitBounds(
+        [[paddedWest, paddedSouth], [paddedEast, paddedNorth]],
+        { padding: 36, maxZoom: 7, duration: 700 }
+      );
+
+      return {
+        renderedGates: drawnGates,
+        imageSize: [width, height],
+        maximumRangeKm: Math.round(maximumRangeMeters / 1000 * 10) / 10,
+        azimuthSource: azimuths.source,
+        bounds: {
+          west: paddedWest,
+          south: paddedSouth,
+          east: paddedEast,
+          north: paddedNorth
+        }
+      };
     }
 
     button.addEventListener("click", async () => {
@@ -226,7 +452,7 @@
       let file;
 
       try {
-        status.textContent = "1/6 — Requesting recent Bilogora scan metadata…";
+        status.textContent = "1/7 — Requesting recent Bilogora scan metadata…";
         const end = new Date();
         const start = new Date(end.getTime() - 60 * 60 * 1000);
         apiUrl.search = new URLSearchParams({
@@ -248,14 +474,14 @@
           throw new Error("No recent ODIM download link was returned for Bilogora.");
         }
 
-        status.textContent = `2/6 — ${scanCount} scan metadata entries found. Downloading volume…`;
+        status.textContent = `2/7 — ${scanCount} scan metadata entries found. Downloading volume…`;
         const volumeResponse = await fetch(download.href);
         if (!volumeResponse.ok) {
           throw new Error(`ODIM download failed (HTTP ${volumeResponse.status}).`);
         }
         const bytes = new Uint8Array(await volumeResponse.arrayBuffer());
 
-        status.textContent = "3/6 — Loading the HDF5 reader…";
+        status.textContent = "3/7 — Loading the HDF5 reader…";
         h5wasm = await import(
           "https://cdn.jsdelivr.net/npm/h5wasm@latest/dist/esm/hdf5_hl.js"
         );
@@ -265,15 +491,15 @@
         h5wasm.FS.writeFile(filename, bytes);
         file = new h5wasm.File(filename, "r");
 
-        status.textContent = "4/6 — Reading sweep and quantity metadata…";
+        status.textContent = "4/7 — Reading sweep and quantity metadata…";
         const report = describeVolume(file);
-        status.textContent = "5/6 — Decoding DBZH values for the lowest sweep…";
+        status.textContent = "5/7 — Decoding DBZH values for the lowest sweep…";
         const dbzhFirstSweep = decodeLowestDbzhSweep(file);
-        status.textContent = "6/6 — Reading first-sweep ray azimuths…";
-        const rayAzimuths = inspectRayAzimuths(file);
-        const rayAzimuthStatus = rayAzimuths.length
-          ? "Ray azimuth arrays found."
-          : "No start/stop azimuth arrays found in the first sweep.";
+        status.textContent = "6/7 — Preparing radar ray geometry…";
+        const azimuthGeometry = readRayAzimuths(file, dbzhFirstSweep.shape[0]);
+        const rayAzimuths = summarizeRayAzimuths(azimuthGeometry);
+        status.textContent = "7/7 — Rendering the lowest DBZH sweep on the map…";
+        const radarOverlay = await renderLowestDbzhSweep(file, azimuthGeometry);
         result.textContent = JSON.stringify({
           scanMetadataEntries: scanCount,
           selectedScanTime: download.href.match(/@(\d{8}T\d{4})@/)?.[1] || null,
@@ -284,10 +510,11 @@
             bytes[6] === 0x1a && bytes[7] === 0x0a,
           dbzhFirstSweep,
           rayAzimuths,
-          rayAzimuthStatus,
+          radarOverlay,
           ...report
         }, (_, value) => typeof value === "bigint" ? value.toString() : value, 2);
-        status.textContent = `Done — DBZH values read. ${rayAzimuthStatus}`;
+        status.textContent =
+          `Done — ${radarOverlay.renderedGates} DBZH gates rendered using ${azimuthGeometry.source}.`;
       } catch (error) {
         status.textContent = "The diagnostic stopped with an error.";
         result.textContent = error instanceof Error ? error.stack || error.message : String(error);
