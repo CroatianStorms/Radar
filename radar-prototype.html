@@ -123,6 +123,76 @@
       };
     }
 
+    function decodeLowestDbzhSweep(file) {
+      const sweep = file.get("dataset1");
+      const groupName = sweep.keys().find(name =>
+        getAttributeValues(sweep.get(name).get("what")).quantity === "DBZH"
+      );
+      if (!groupName) {
+        throw new Error("The lowest-elevation sweep has no DBZH quantity.");
+      }
+
+      const group = sweep.get(groupName);
+      const metadata = getAttributeValues(group.get("what"));
+      const gain = Number(metadata.gain);
+      const offset = Number(metadata.offset);
+      const noData = Number(metadata.nodata);
+      const undetect = Number(metadata.undetect);
+      if (![gain, offset, noData, undetect].every(Number.isFinite)) {
+        throw new Error("DBZH gain, offset, nodata, or undetect metadata is missing.");
+      }
+
+      const data = group.get("data");
+      const rawValues = data.value;
+      const binsPerRay = data.shape[1];
+      let minimumDbzh = Infinity;
+      let maximumDbzh = -Infinity;
+      let validGates = 0;
+      let noDataGates = 0;
+      let undetectGates = 0;
+      const validSamples = [];
+
+      for (let index = 0; index < rawValues.length; index++) {
+        const raw = Number(rawValues[index]);
+        if (raw === noData) {
+          noDataGates++;
+        } else if (raw === undetect) {
+          undetectGates++;
+        } else {
+          const dbzh = raw * gain + offset;
+          minimumDbzh = Math.min(minimumDbzh, dbzh);
+          maximumDbzh = Math.max(maximumDbzh, dbzh);
+          validGates++;
+          if (validSamples.length < 5) {
+            validSamples.push({
+              ray: Math.floor(index / binsPerRay),
+              bin: index % binsPerRay,
+              raw,
+              dbzh
+            });
+          }
+        }
+      }
+
+      return {
+        sweep: "dataset1",
+        elevationDegrees: Number(getAttributeValues(sweep.get("where")).elangle),
+        quantity: metadata.quantity,
+        path: `dataset1/${groupName}/data`,
+        shape: data.shape,
+        gain,
+        offset,
+        nodata: noData,
+        undetect,
+        validGates,
+        noDataGates,
+        undetectGates,
+        minimumDbzh: validGates ? minimumDbzh : null,
+        maximumDbzh: validGates ? maximumDbzh : null,
+        validSamples
+      };
+    }
+
     button.addEventListener("click", async () => {
       button.disabled = true;
       result.textContent = "";
@@ -170,8 +240,10 @@
         h5wasm.FS.writeFile(filename, bytes);
         file = new h5wasm.File(filename, "r");
 
-        status.textContent = "4/4 — Reading sweep and quantity metadata…";
+        status.textContent = "4/5 — Reading sweep and quantity metadata…";
         const report = describeVolume(file);
+        status.textContent = "5/5 — Decoding DBZH values for the lowest sweep…";
+        const dbzhFirstSweep = decodeLowestDbzhSweep(file);
         result.textContent = JSON.stringify({
           scanMetadataEntries: scanCount,
           selectedScanTime: download.href.match(/@(\d{8}T\d{4})@/)?.[1] || null,
@@ -180,9 +252,10 @@
             bytes[0] === 0x89 && bytes[1] === 0x48 && bytes[2] === 0x44 &&
             bytes[3] === 0x46 && bytes[4] === 0x0d && bytes[5] === 0x0a &&
             bytes[6] === 0x1a && bytes[7] === 0x0a,
+          dbzhFirstSweep,
           ...report
         }, (_, value) => typeof value === "bigint" ? value.toString() : value, 2);
-        status.textContent = "Done — HDF5 structure and metadata were read successfully.";
+        status.textContent = "Done — HDF5 metadata and lowest-sweep DBZH values were read.";
       } catch (error) {
         status.textContent = "The diagnostic stopped with an error.";
         result.textContent = error instanceof Error ? error.stack || error.message : String(error);
