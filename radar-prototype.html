@@ -193,21 +193,29 @@
       };
     }
 
-    function inspectRayAzimuths(file) {
-      const how = file.get("dataset1/how");
-      return how.keys()
-        .filter(name => /^(start|stop)azA$/i.test(name))
-        .map(name => {
-          const dataset = how.get(name);
-          const values = Array.from(dataset.value, Number);
+    function inspectAzimuthAttributes(group, source) {
+      return Object.entries(getAttributeValues(group))
+        .filter(([name]) => /^(start|stop)azA$/i.test(name))
+        .map(([name, value]) => {
+          const values = Array.isArray(value) || ArrayBuffer.isView(value)
+            ? Array.from(value, Number)
+            : [];
           return {
+            source,
             name,
-            shape: dataset.shape,
             count: values.length,
             firstValues: values.slice(0, 6),
             lastValues: values.slice(-6)
           };
-        });
+        })
+        .filter(attribute => attribute.count > 0);
+    }
+
+    function inspectRayAzimuths(file) {
+      return [
+        ...inspectAzimuthAttributes(file.get("dataset1/how"), "dataset1/how"),
+        ...inspectAzimuthAttributes(file.get("how"), "how")
+      ];
     }
 
     button.addEventListener("click", async () => {
