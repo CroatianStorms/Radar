@@ -205,6 +205,11 @@
       outline-offset: 2px;
     }
 
+    #bilogora-radar-refresh:disabled {
+      cursor: not-allowed;
+      opacity: .5;
+    }
+
     .map-style-name {
       font-size: 13px;
       font-weight: 650;
@@ -800,8 +805,19 @@
         <button class="panel-tab" id="layers-tab" type="button" role="tab" aria-selected="false" aria-controls="layers-content" tabindex="-1">Slojevi</button>
       </div>
       <section class="tab-content" id="radar-content" role="tabpanel" aria-labelledby="radar-tab">
-        <h2>Radar</h2>
-        <p>Radarski prikaz bit će dostupan ovdje.</p>
+        <section class="map-settings-card" aria-labelledby="radar-settings-heading">
+          <h2 id="radar-settings-heading">Podaci radara</h2>
+          <p>Jednostanični radar Bilogora · odrazivost DBZH · najniži kut 0,5°.</p>
+          <div class="map-style-list" role="group" aria-label="Radarski sloj Bilogora">
+            <button class="customizer-toggle" id="bilogora-radar-toggle" type="button" aria-pressed="false">Radar Bilogora</button>
+            <button class="map-style-option" id="bilogora-radar-refresh" type="button" disabled>
+              <span class="map-style-name">Osvježi podatke</span>
+              <span class="map-style-provider">ORD</span>
+            </button>
+          </div>
+          <p id="bilogora-radar-status" role="status" aria-live="polite">Radar je isključen.</p>
+          <p>Izvor: <a href="https://www.eumetnet.eu/observations/weather-radar-network/" target="_blank" rel="noopener">EUMETNET/OPERA</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></p>
+        </section>
       </section>
       <section class="tab-content" id="layers-content" role="tabpanel" aria-labelledby="layers-tab" hidden>
         <h2>Slojevi</h2>
@@ -1223,7 +1239,387 @@
       pitchWithRotate: false,
       dragRotate: false
     });
-    map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+    map.addControl(new maplibregl.AttributionControl({
+      compact: true,
+      customAttribution: '<a href="https://www.eumetnet.eu/observations/weather-radar-network/" target="_blank" rel="noopener">Bilogora radar: EUMETNET/OPERA</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>'
+    }), "bottom-right");
+
+    const bilogoraRadarSourceId = "bilogora-radar-source";
+    const bilogoraRadarLayerId = "bilogora-radar-layer";
+    const bilogoraRadarToggle = document.getElementById("bilogora-radar-toggle");
+    const bilogoraRadarRefresh = document.getElementById("bilogora-radar-refresh");
+    const bilogoraRadarStatus = document.getElementById("bilogora-radar-status");
+    let bilogoraRadarEnabled = false;
+    let bilogoraRadarImageUrl = null;
+    let bilogoraRadarCoordinates = null;
+    let bilogoraRadarScanTime = null;
+    let bilogoraRadarLoading = false;
+
+    function radarGetAttributeValues(group) {
+      return Object.fromEntries(
+        Object.entries(group.attrs || {}).map(function (entry) {
+          return [entry[0], entry[1] && entry[1].value !== undefined ? entry[1].value : entry[1]];
+        })
+      );
+    }
+
+    function radarFindLatestFile(coverages) {
+      const links = new Map();
+      coverages.forEach(function (coverage) {
+        (coverage.links || []).forEach(function (link) {
+          if (link.type !== "application/x-odim") {
+            return;
+          }
+          const timestamp = link.href.match(/@(\d{8}T\d{4})@/);
+          if (timestamp) {
+            links.set(timestamp[1], link);
+          }
+        });
+      });
+      return Array.from(links.entries())
+        .sort(function (left, right) { return right[0].localeCompare(left[0]); })[0];
+    }
+
+    function radarReadRayAzimuths(file, rayCount) {
+      const paths = ["dataset1/how", "how"];
+      for (const path of paths) {
+        const attrs = radarGetAttributeValues(file.get(path));
+        const start = attrs.startazA;
+        const stop = attrs.stopazA;
+        const isArray = function (value) {
+          return Array.isArray(value) || ArrayBuffer.isView(value);
+        };
+        if (!isArray(start) || start.length !== rayCount) {
+          continue;
+        }
+        const starts = Array.from(start, Number);
+        const stops = isArray(stop) && stop.length === rayCount
+          ? Array.from(stop, Number)
+          : starts.map(function (angle, index) {
+            const next = starts[(index + 1) % rayCount];
+            return next < angle ? next + 360 : next;
+          });
+        return { starts: starts, stops: stops };
+      }
+
+      const step = 360 / rayCount;
+      return {
+        starts: Array.from({ length: rayCount }, function (_, index) { return index * step; }),
+        stops: Array.from({ length: rayCount }, function (_, index) { return (index + 1) * step; })
+      };
+    }
+
+    function radarDestinationPoint(latitude, longitude, bearingDegrees, distanceMeters) {
+      const earthRadius = 6371008.8;
+      const bearing = bearingDegrees * Math.PI / 180;
+      const angularDistance = distanceMeters / earthRadius;
+      const lat1 = latitude * Math.PI / 180;
+      const lon1 = longitude * Math.PI / 180;
+      const lat2 = Math.asin(
+        Math.sin(lat1) * Math.cos(angularDistance) +
+        Math.cos(lat1) * Math.sin(angularDistance) * Math.cos(bearing)
+      );
+      const lon2 = lon1 + Math.atan2(
+        Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(lat1),
+        Math.cos(angularDistance) - Math.sin(lat1) * Math.sin(lat2)
+      );
+      return [lon2 * 180 / Math.PI, lat2 * 180 / Math.PI];
+    }
+
+    function radarMercatorX(longitude) {
+      return (longitude + 180) / 360;
+    }
+
+    function radarMercatorY(latitude) {
+      const limitedLatitude = Math.max(-85.05112878, Math.min(85.05112878, latitude));
+      const radians = limitedLatitude * Math.PI / 180;
+      return 0.5 - Math.log((1 + Math.sin(radians)) / (1 - Math.sin(radians))) / (4 * Math.PI);
+    }
+
+    function radarDbzhColor(dbzh) {
+      if (dbzh < 0) return "rgba(70, 165, 255, 0.62)";
+      if (dbzh < 10) return "rgba(40, 220, 125, 0.7)";
+      if (dbzh < 20) return "rgba(244, 224, 55, 0.76)";
+      if (dbzh < 35) return "rgba(255, 150, 45, 0.82)";
+      return "rgba(240, 65, 65, 0.88)";
+    }
+
+    function radarCreateImage(file) {
+      const sweep = file.get("dataset1");
+      const location = radarGetAttributeValues(file.get("where"));
+      const sweepWhere = radarGetAttributeValues(sweep.get("where"));
+      const groupName = sweep.keys().find(function (name) {
+        return radarGetAttributeValues(sweep.get(name).get("what")).quantity === "DBZH";
+      });
+      if (!groupName) {
+        throw new Error("The lowest Bilogora sweep does not contain DBZH.");
+      }
+
+      const dbzhGroup = sweep.get(groupName);
+      const dbzhMetadata = radarGetAttributeValues(dbzhGroup.get("what"));
+      const data = dbzhGroup.get("data");
+      const rawValues = data.value;
+      const rayCount = data.shape[0];
+      const binsPerRay = data.shape[1];
+      const azimuths = radarReadRayAzimuths(file, rayCount);
+      const conventions = String(radarGetAttributeValues(file).Conventions || "");
+      const rangeStartScale = conventions.indexOf("V2_4") >= 0 ? 1 : 1000;
+      const rangeStartMeters = Number(sweepWhere.rstart) * rangeStartScale;
+      const rangeScaleMeters = Number(sweepWhere.rscale);
+      const maximumRangeMeters = rangeStartMeters + binsPerRay * rangeScaleMeters;
+      const gain = Number(dbzhMetadata.gain);
+      const offset = Number(dbzhMetadata.offset);
+      const noData = Number(dbzhMetadata.nodata);
+      const undetect = Number(dbzhMetadata.undetect);
+      if (![location.lat, location.lon, rangeStartMeters, rangeScaleMeters,
+        gain, offset, noData, undetect].every(function (value) {
+          return Number.isFinite(Number(value));
+        })) {
+        throw new Error("Bilogora radar location, range, or DBZH scaling metadata is invalid.");
+      }
+
+      const boundaryPoints = [];
+      for (let ray = 0; ray < rayCount; ray++) {
+        boundaryPoints.push(
+          radarDestinationPoint(location.lat, location.lon, azimuths.starts[ray], maximumRangeMeters),
+          radarDestinationPoint(location.lat, location.lon, azimuths.stops[ray], maximumRangeMeters)
+        );
+      }
+      const longitudes = boundaryPoints.map(function (point) { return point[0]; });
+      const latitudes = boundaryPoints.map(function (point) { return point[1]; });
+      const west = Math.min.apply(null, longitudes);
+      const east = Math.max.apply(null, longitudes);
+      const south = Math.min.apply(null, latitudes);
+      const north = Math.max.apply(null, latitudes);
+      const padding = 0.015;
+      const paddedWest = west - (east - west) * padding;
+      const paddedEast = east + (east - west) * padding;
+      const paddedSouth = south - (north - south) * padding;
+      const paddedNorth = north + (north - south) * padding;
+      const left = radarMercatorX(paddedWest);
+      const right = radarMercatorX(paddedEast);
+      const top = radarMercatorY(paddedNorth);
+      const bottom = radarMercatorY(paddedSouth);
+      const width = 1024;
+      const height = Math.round(width * (bottom - top) / (right - left));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        throw new Error("Could not create the Bilogora radar image.");
+      }
+
+      function pixelFor(longitude, latitude) {
+        return [
+          (radarMercatorX(longitude) - left) / (right - left) * width,
+          (radarMercatorY(latitude) - top) / (bottom - top) * height
+        ];
+      }
+
+      function gateCorner(bearing, rangeMeters) {
+        const point = radarDestinationPoint(location.lat, location.lon, bearing, rangeMeters);
+        return pixelFor(point[0], point[1]);
+      }
+
+      let renderedGates = 0;
+      for (let ray = 0; ray < rayCount; ray++) {
+        let startAzimuth = azimuths.starts[ray];
+        let stopAzimuth = azimuths.stops[ray];
+        if (stopAzimuth < startAzimuth) {
+          stopAzimuth += 360;
+        }
+        for (let bin = 0; bin < binsPerRay; bin++) {
+          const raw = Number(rawValues[ray * binsPerRay + bin]);
+          if (raw === noData || raw === undetect) {
+            continue;
+          }
+          const innerRange = rangeStartMeters + bin * rangeScaleMeters;
+          const outerRange = innerRange + rangeScaleMeters;
+          const corners = [
+            gateCorner(startAzimuth, innerRange),
+            gateCorner(startAzimuth, outerRange),
+            gateCorner(stopAzimuth, outerRange),
+            gateCorner(stopAzimuth, innerRange)
+          ];
+          context.beginPath();
+          context.moveTo(corners[0][0], corners[0][1]);
+          corners.slice(1).forEach(function (corner) {
+            context.lineTo(corner[0], corner[1]);
+          });
+          context.closePath();
+          context.fillStyle = radarDbzhColor(raw * gain + offset);
+          context.fill();
+          renderedGates++;
+        }
+      }
+
+      return {
+        imageUrl: canvas.toDataURL("image/png"),
+        coordinates: [
+          [paddedWest, paddedNorth],
+          [paddedEast, paddedNorth],
+          [paddedEast, paddedSouth],
+          [paddedWest, paddedSouth]
+        ],
+        renderedGates: renderedGates,
+        maximumRangeKm: Math.round(maximumRangeMeters / 1000 * 10) / 10
+      };
+    }
+
+    function removeBilogoraRadarLayer() {
+      if (map.getLayer(bilogoraRadarLayerId)) {
+        map.removeLayer(bilogoraRadarLayerId);
+      }
+      if (map.getSource(bilogoraRadarSourceId)) {
+        map.removeSource(bilogoraRadarSourceId);
+      }
+    }
+
+    function syncBilogoraRadarLayer() {
+      if (!bilogoraRadarEnabled || !bilogoraRadarImageUrl ||
+        !bilogoraRadarCoordinates || !map.isStyleLoaded()) {
+        return;
+      }
+      if (!map.getSource(bilogoraRadarSourceId)) {
+        map.addSource(bilogoraRadarSourceId, {
+          type: "image",
+          url: bilogoraRadarImageUrl,
+          coordinates: bilogoraRadarCoordinates
+        });
+      }
+      if (!map.getLayer(bilogoraRadarLayerId)) {
+        const styleLayers = map.getStyle().layers || [];
+        const firstRoad = styleLayers.find(function (layer) {
+          return layer["source-layer"] === "transportation" && layer.type === "line";
+        });
+        const firstSymbol = styleLayers.find(function (layer) {
+          return layer.type === "symbol";
+        });
+        map.addLayer({
+          id: bilogoraRadarLayerId,
+          type: "raster",
+          source: bilogoraRadarSourceId,
+          paint: { "raster-opacity": 0.85 }
+        }, firstRoad ? firstRoad.id : (firstSymbol ? firstSymbol.id : undefined));
+      }
+    }
+
+    async function fetchBilogoraRadar() {
+      bilogoraRadarLoading = true;
+      bilogoraRadarToggle.disabled = true;
+      bilogoraRadarRefresh.disabled = true;
+      bilogoraRadarToggle.setAttribute("aria-busy", "true");
+      bilogoraRadarStatus.textContent = "Dohvaćanje najnovijih podataka za Bilogoru…";
+      let h5wasm;
+      let filename;
+      let file;
+      try {
+        const apiUrl = new URL(
+          "https://api.meteogate.eu/eu-eumetnet-weather-radar/collections/observations/locations/0-191-0-hrbil"
+        );
+        const end = new Date();
+        const start = new Date(end.getTime() - 60 * 60 * 1000);
+        apiUrl.search = new URLSearchParams({
+          datetime: `${start.toISOString()}/${end.toISOString()}`,
+          standard_name: "DBZH",
+          method: "scan",
+          format: "ODIM",
+          f: "CoverageJSON"
+        });
+        const metadataResponse = await fetch(apiUrl);
+        if (!metadataResponse.ok) {
+          throw new Error(`ORD API returned HTTP ${metadataResponse.status} for Bilogora metadata.`);
+        }
+        const metadata = await metadataResponse.json();
+        const latest = radarFindLatestFile(metadata.coverages || []);
+        if (!latest) {
+          throw new Error("ORD returned no recent Bilogora ODIM volume.");
+        }
+
+        bilogoraRadarStatus.textContent = "Preuzimanje i čitanje radarskog volumena…";
+        const volumeResponse = await fetch(latest[1].href);
+        if (!volumeResponse.ok) {
+          throw new Error(`Bilogora ODIM download returned HTTP ${volumeResponse.status}.`);
+        }
+        const bytes = new Uint8Array(await volumeResponse.arrayBuffer());
+        h5wasm = await import(
+          "https://cdn.jsdelivr.net/npm/h5wasm@latest/dist/esm/hdf5_hl.js"
+        );
+        await h5wasm.ready;
+        filename = `/bilogora-live-${Date.now()}.h5`;
+        h5wasm.FS.writeFile(filename, bytes);
+        file = new h5wasm.File(filename, "r");
+        const rendered = radarCreateImage(file);
+        const timestampMatch = latest[0].match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})$/);
+        if (!timestampMatch) {
+          throw new Error("Could not read the scan timestamp from the ORD filename.");
+        }
+        bilogoraRadarScanTime = new Date(Date.UTC(
+          Number(timestampMatch[1]),
+          Number(timestampMatch[2]) - 1,
+          Number(timestampMatch[3]),
+          Number(timestampMatch[4]),
+          Number(timestampMatch[5])
+        )).toISOString();
+        bilogoraRadarImageUrl = rendered.imageUrl;
+        bilogoraRadarCoordinates = rendered.coordinates;
+        if (bilogoraRadarEnabled) {
+          syncBilogoraRadarLayer();
+        }
+        bilogoraRadarStatus.textContent =
+          `Bilogora · ${bilogoraRadarScanTime.replace("T", " ").replace(":00.000Z", " UTC")} · ` +
+          `${rendered.renderedGates} odraza · domet ${rendered.maximumRangeKm} km`;
+      } finally {
+        if (file) {
+          file.close();
+        }
+        if (filename && h5wasm) {
+          h5wasm.FS.unlink(filename);
+        }
+        bilogoraRadarLoading = false;
+        bilogoraRadarToggle.disabled = false;
+        bilogoraRadarToggle.removeAttribute("aria-busy");
+        bilogoraRadarRefresh.disabled = !bilogoraRadarEnabled;
+      }
+    }
+
+    bilogoraRadarToggle.addEventListener("click", function () {
+      if (bilogoraRadarLoading) {
+        return;
+      }
+      bilogoraRadarEnabled = bilogoraRadarToggle.getAttribute("aria-pressed") !== "true";
+      bilogoraRadarToggle.setAttribute("aria-pressed", String(bilogoraRadarEnabled));
+      bilogoraRadarRefresh.disabled = !bilogoraRadarEnabled;
+      if (!bilogoraRadarEnabled) {
+        removeBilogoraRadarLayer();
+        bilogoraRadarStatus.textContent = "Radar je isključen.";
+        return;
+      }
+      if (bilogoraRadarImageUrl) {
+        syncBilogoraRadarLayer();
+        bilogoraRadarStatus.textContent =
+          `Bilogora · ${bilogoraRadarScanTime.replace("T", " ").replace(":00.000Z", " UTC")}`;
+        return;
+      }
+      fetchBilogoraRadar().catch(function (error) {
+        console.error("Could not load Bilogora radar data.", error);
+        bilogoraRadarEnabled = false;
+        bilogoraRadarToggle.setAttribute("aria-pressed", "false");
+        bilogoraRadarRefresh.disabled = true;
+        bilogoraRadarStatus.textContent = `Neuspjelo učitavanje radara: ${error.message}`;
+      });
+    });
+
+    bilogoraRadarRefresh.addEventListener("click", function () {
+      if (!bilogoraRadarEnabled || bilogoraRadarLoading) {
+        return;
+      }
+      fetchBilogoraRadar().catch(function (error) {
+        console.error("Could not refresh Bilogora radar data.", error);
+        bilogoraRadarStatus.textContent = `Osvježavanje radara nije uspjelo: ${error.message}`;
+      });
+    });
 
     const measurementSourceId = "distance-measurement";
     const measurementLayerIds = [
@@ -1880,6 +2276,8 @@
       });
     });
     map.on("style.load", scheduleTerrainLayerSync);
+    map.on("style.load", syncBilogoraRadarLayer);
+    map.on("idle", syncBilogoraRadarLayer);
     map.on("styledata", scheduleTerrainLayerSync);
     map.on("idle", scheduleTerrainLayerSync);
     map.on("render", scheduleTerrainLayerSync);
@@ -2094,6 +2492,11 @@
     });
 
     map.on("error", function (event) {
+      if (event.sourceId === bilogoraRadarSourceId) {
+        console.error("Could not render the Bilogora radar overlay.", event.error);
+        bilogoraRadarStatus.textContent = "Radarski sloj nije moguće prikazati na odabranoj podlozi.";
+        return;
+      }
       if (event.sourceId === "mapterhorn-dem") {
         return;
       }
