@@ -205,11 +205,6 @@
       outline-offset: 2px;
     }
 
-    #bilogora-radar-refresh:disabled {
-      cursor: not-allowed;
-      opacity: .5;
-    }
-
     .map-style-name {
       font-size: 13px;
       font-weight: 650;
@@ -808,12 +803,9 @@
         <section class="map-settings-card" aria-labelledby="radar-settings-heading">
           <h2 id="radar-settings-heading">Podaci radara</h2>
           <p>Jednostanični radar Bilogora · odrazivost DBZH · najniži kut 0,5°.</p>
+          <p>Kad je radar uključen, nove snimke provjeravaju se svakih 60 sekundi.</p>
           <div class="map-style-list" role="group" aria-label="Radarski sloj Bilogora">
             <button class="customizer-toggle" id="bilogora-radar-toggle" type="button" aria-pressed="false">Radar Bilogora</button>
-            <button class="map-style-option" id="bilogora-radar-refresh" type="button" disabled>
-              <span class="map-style-name">Osvježi podatke</span>
-              <span class="map-style-provider">ORD</span>
-            </button>
           </div>
           <p id="bilogora-radar-status" role="status" aria-live="polite">Radar je isključen.</p>
           <p>Izvor: <a href="https://www.eumetnet.eu/observations/weather-radar-network/" target="_blank" rel="noopener">EUMETNET/OPERA</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></p>
@@ -1248,15 +1240,16 @@
     const bilogoraRadarSourceId = "bilogora-radar-source";
     const bilogoraRadarLayerId = "bilogora-radar-layer";
     const bilogoraRadarToggle = document.getElementById("bilogora-radar-toggle");
-    const bilogoraRadarRefresh = document.getElementById("bilogora-radar-refresh");
     const bilogoraRadarStatus = document.getElementById("bilogora-radar-status");
+    const bilogoraRadarRefreshIntervalMs = 60 * 1000;
     let bilogoraRadarEnabled = localStorage.getItem(mapPreferenceKeys.bilogoraRadarEnabled) === "true";
     let bilogoraRadarImageUrl = null;
     let bilogoraRadarCoordinates = null;
     let bilogoraRadarScanTime = null;
+    let bilogoraRadarLastSuccessStatus = null;
     let bilogoraRadarLoading = false;
+    let bilogoraRadarRefreshTimer = null;
     bilogoraRadarToggle.setAttribute("aria-pressed", String(bilogoraRadarEnabled));
-    bilogoraRadarRefresh.disabled = !bilogoraRadarEnabled;
 
     function radarGetAttributeValues(group) {
       return Object.fromEntries(
@@ -1520,12 +1513,35 @@
         syncBilogoraRadarLayer();
       });
     }
-    async function fetchBilogoraRadar() {
+    function startBilogoraRadarAutoRefresh() {
+      if (bilogoraRadarRefreshTimer !== null) {
+        return;
+      }
+      bilogoraRadarRefreshTimer = window.setInterval(function () {
+        if (!bilogoraRadarEnabled || bilogoraRadarLoading) {
+          return;
+        }
+        fetchBilogoraRadar(true).catch(function (error) {
+          console.error("Could not check for new Bilogora radar data.", error);
+          bilogoraRadarStatus.textContent = `Provjera novih podataka nije uspjela: ${error.message}`;
+        });
+      }, bilogoraRadarRefreshIntervalMs);
+    }
+
+    function stopBilogoraRadarAutoRefresh() {
+      if (bilogoraRadarRefreshTimer !== null) {
+        window.clearInterval(bilogoraRadarRefreshTimer);
+        bilogoraRadarRefreshTimer = null;
+      }
+    }
+
+    async function fetchBilogoraRadar(isAutomaticCheck) {
       bilogoraRadarLoading = true;
       bilogoraRadarToggle.disabled = true;
-      bilogoraRadarRefresh.disabled = true;
       bilogoraRadarToggle.setAttribute("aria-busy", "true");
-      bilogoraRadarStatus.textContent = "Dohvaćanje najnovijih podataka za Bilogoru…";
+      if (!isAutomaticCheck) {
+        bilogoraRadarStatus.textContent = "Dohvaćanje najnovijih podataka za Bilogoru…";
+      }
       let h5wasm;
       let filename;
       let file;
@@ -1551,8 +1567,27 @@
         if (!latest) {
           throw new Error("ORD returned no recent Bilogora ODIM volume.");
         }
+        const timestampMatch = latest[0].match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})$/);
+        if (!timestampMatch) {
+          throw new Error("Could not read the scan timestamp from the ORD filename.");
+        }
+        const latestScanTime = new Date(Date.UTC(
+          Number(timestampMatch[1]),
+          Number(timestampMatch[2]) - 1,
+          Number(timestampMatch[3]),
+          Number(timestampMatch[4]),
+          Number(timestampMatch[5])
+        )).toISOString();
+        if (bilogoraRadarScanTime && latestScanTime <= bilogoraRadarScanTime) {
+          if (bilogoraRadarLastSuccessStatus) {
+            bilogoraRadarStatus.textContent = bilogoraRadarLastSuccessStatus;
+          }
+          return;
+        }
 
-        bilogoraRadarStatus.textContent = "Preuzimanje i čitanje radarskog volumena…";
+        bilogoraRadarStatus.textContent = isAutomaticCheck
+          ? "Nova snimka je dostupna. Preuzimanje i čitanje radarskog volumena…"
+          : "Preuzimanje i čitanje radarskog volumena…";
         const volumeResponse = await fetch(latest[1].href);
         if (!volumeResponse.ok) {
           throw new Error(`Bilogora ODIM download returned HTTP ${volumeResponse.status}.`);
@@ -1566,25 +1601,16 @@
         h5wasm.FS.writeFile(filename, bytes);
         file = new h5wasm.File(filename, "r");
         const rendered = radarCreateImage(file);
-        const timestampMatch = latest[0].match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})$/);
-        if (!timestampMatch) {
-          throw new Error("Could not read the scan timestamp from the ORD filename.");
-        }
-        bilogoraRadarScanTime = new Date(Date.UTC(
-          Number(timestampMatch[1]),
-          Number(timestampMatch[2]) - 1,
-          Number(timestampMatch[3]),
-          Number(timestampMatch[4]),
-          Number(timestampMatch[5])
-        )).toISOString();
+        bilogoraRadarScanTime = latestScanTime;
         bilogoraRadarImageUrl = rendered.imageUrl;
         bilogoraRadarCoordinates = rendered.coordinates;
         if (bilogoraRadarEnabled) {
           syncBilogoraRadarLayer();
         }
-        bilogoraRadarStatus.textContent =
+        bilogoraRadarLastSuccessStatus =
           `Bilogora · ${bilogoraRadarScanTime.replace("T", " ").replace(":00.000Z", " UTC")} · ` +
           `${rendered.renderedGates} odraza · domet ${rendered.maximumRangeKm} km`;
+        bilogoraRadarStatus.textContent = bilogoraRadarLastSuccessStatus;
       } finally {
         if (file) {
           file.close();
@@ -1595,7 +1621,6 @@
         bilogoraRadarLoading = false;
         bilogoraRadarToggle.disabled = false;
         bilogoraRadarToggle.removeAttribute("aria-busy");
-        bilogoraRadarRefresh.disabled = !bilogoraRadarEnabled;
       }
     }
 
@@ -1603,8 +1628,8 @@
       console.error("Could not load Bilogora radar data.", error);
       bilogoraRadarEnabled = false;
       localStorage.setItem(mapPreferenceKeys.bilogoraRadarEnabled, "false");
+      stopBilogoraRadarAutoRefresh();
       bilogoraRadarToggle.setAttribute("aria-pressed", "false");
-      bilogoraRadarRefresh.disabled = true;
       bilogoraRadarStatus.textContent = `Neuspjelo učitavanje radara: ${error.message}`;
     }
 
@@ -1615,29 +1640,19 @@
       bilogoraRadarEnabled = bilogoraRadarToggle.getAttribute("aria-pressed") !== "true";
       bilogoraRadarToggle.setAttribute("aria-pressed", String(bilogoraRadarEnabled));
       localStorage.setItem(mapPreferenceKeys.bilogoraRadarEnabled, String(bilogoraRadarEnabled));
-      bilogoraRadarRefresh.disabled = !bilogoraRadarEnabled;
       if (!bilogoraRadarEnabled) {
+        stopBilogoraRadarAutoRefresh();
         removeBilogoraRadarLayer();
         bilogoraRadarStatus.textContent = "Radar je isključen.";
         return;
       }
+      startBilogoraRadarAutoRefresh();
       if (bilogoraRadarImageUrl) {
         syncBilogoraRadarLayer();
-        bilogoraRadarStatus.textContent =
-          `Bilogora · ${bilogoraRadarScanTime.replace("T", " ").replace(":00.000Z", " UTC")}`;
+        bilogoraRadarStatus.textContent = bilogoraRadarLastSuccessStatus;
         return;
       }
       fetchBilogoraRadar().catch(handleBilogoraRadarLoadFailure);
-    });
-
-    bilogoraRadarRefresh.addEventListener("click", function () {
-      if (!bilogoraRadarEnabled || bilogoraRadarLoading) {
-        return;
-      }
-      fetchBilogoraRadar().catch(function (error) {
-        console.error("Could not refresh Bilogora radar data.", error);
-        bilogoraRadarStatus.textContent = `Osvježavanje radara nije uspjelo: ${error.message}`;
-      });
     });
 
     const measurementSourceId = "distance-measurement";
@@ -2621,6 +2636,7 @@
     });
 
     if (bilogoraRadarEnabled) {
+      startBilogoraRadarAutoRefresh();
       fetchBilogoraRadar().catch(handleBilogoraRadarLoadFailure);
     }
     }
