@@ -1518,11 +1518,18 @@
         }, firstRoad ? firstRoad.id : (firstSymbol ? firstSymbol.id : undefined));
       }
     }
+    function bilogoraRadarLayerNeedsSync() {
+      if (!map.getSource(bilogoraRadarSourceId) || !map.getLayer(bilogoraRadarLayerId)) {
+        return true;
+      }
+      return bilogoraRadarSourceImageUrl !== bilogoraRadarImageUrl ||
+        bilogoraRadarSourceCoordinates !== JSON.stringify(bilogoraRadarCoordinates);
+    }
     let bilogoraRadarSyncScheduled = false;
     function scheduleBilogoraRadarLayerSync() {
       if (!bilogoraRadarEnabled || !bilogoraRadarImageUrl ||
         !bilogoraRadarCoordinates || bilogoraRadarSyncScheduled ||
-        (map.getSource(bilogoraRadarSourceId) && map.getLayer(bilogoraRadarLayerId))) {
+        !bilogoraRadarLayerNeedsSync()) {
         return;
       }
       bilogoraRadarSyncScheduled = true;
@@ -1624,6 +1631,7 @@
         bilogoraRadarCoordinates = rendered.coordinates;
         if (bilogoraRadarEnabled) {
           syncBilogoraRadarLayer();
+          scheduleBilogoraRadarLayerSync();
         }
         bilogoraRadarLastSuccessStatus =
           `Bilogora · ${bilogoraRadarScanTime.replace("T", " ").replace(":00.000Z", " UTC")} · ` +
