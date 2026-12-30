@@ -2185,10 +2185,19 @@
     }
 
     function syncMapCustomizations() {
-      if (mapCustomizationsApplied || !map.isStyleLoaded() || !map.getSource("openmaptiles")) {
+      if (!map.isStyleLoaded() || !map.getSource("openmaptiles")) {
         return;
       }
-      mapCustomizationsApplied = true;
+      const cityLabelsExpected =
+        document.getElementById("cities-custom-enabled").getAttribute("aria-pressed") === "true" &&
+        document.getElementById("city-labels-visible").checked;
+      const cityLabelsPresent = map.getStyle().layers.some(function (layer) {
+        return layer.id.indexOf("custom-city-labels-") === 0;
+      });
+      if (mapCustomizationsApplied && (!cityLabelsExpected || cityLabelsPresent)) {
+        return;
+      }
+      mapCustomizationsApplied = false;
       removeCustomizationLayers();
       const styleLayers = map.getStyle().layers.slice();
       applyRouteMarkerVisibility(styleLayers);
@@ -2201,6 +2210,7 @@
       if (document.getElementById("cities-custom-enabled").getAttribute("aria-pressed") === "true") {
         applyCityLabelCustomizations(styleLayers);
       }
+      mapCustomizationsApplied = true;
     }
 
     function setBaseMapStyle(styleName) {
@@ -2223,7 +2233,6 @@
         scheduleTerrainLayerSync();
       });
     }
-
     [
       ["#roads-custom-enabled", "#road-style-controls"],
       ["#boundaries-custom-enabled", "#boundary-style-controls"],
