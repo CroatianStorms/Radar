@@ -648,6 +648,49 @@
       opacity: .65;
     }
 
+    .radar-sites-toggle {
+      position: absolute;
+      z-index: 4;
+      top: 80px;
+      right: 32px;
+    }
+
+    #radar-sites-toggle svg {
+      width: 20px;
+      height: 20px;
+    }
+
+    .radar-site-marker {
+      display: grid;
+      min-width: 52px;
+      height: 28px;
+      padding: 0 9px;
+      place-items: center;
+      border: 1px solid rgba(197, 243, 107, .7);
+      border-radius: 999px;
+      background: rgba(18, 23, 20, .92);
+      color: #eff3ea;
+      box-shadow: 0 3px 12px rgba(0, 0, 0, .45);
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 750;
+      letter-spacing: .04em;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    .radar-site-marker:hover,
+    .radar-site-marker:focus-visible {
+      border-color: var(--accent);
+      background: #202921;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .35);
+    }
+
+    .radar-site-marker:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 3px;
+    }
+
     .user-location-marker {
       position: relative;
       width: 16px;
@@ -775,6 +818,7 @@
       .side-panel { padding: 88px 14px 20px; }
       .map-status { gap: 8px; padding: 9px 8px; font-size: 9px; }
       .map-controls { right: 18px; bottom: 88px; }
+      .radar-sites-toggle { top: 66px; right: 18px; }
       .footer-note { bottom: 24px; left: 24px; max-width: 180px; line-height: 1.6; }
       .map-shell.panel-open .footer-note {
         left: calc(var(--side-panel-width) + 32px);
@@ -973,6 +1017,15 @@
       </button>
     </nav>
 
+    <button class="map-control radar-sites-toggle" id="radar-sites-toggle" type="button" aria-label="Sakrij radarske lokacije" aria-pressed="true" data-tooltip="Radarske lokacije">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.5"/>
+        <circle cx="12" cy="12" r="4.5" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M12 12 18 6M12 3.5v3M20.5 12h-3M12 20.5v-3M3.5 12h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
+      </svg>
+    </button>
+
     <div class="footer-note"><strong id="cursor-coordinate">44° 36′ 00″ N&nbsp; 16° 18′ 00″ E</strong><br><span id="footer-quote">Twister (1996.): Periodically, nature will in a kind of a psychotic fit, go completely randomly mad.</span></div>
     <div id="map-error" class="map-error" role="alert" hidden>Map tiles could not be loaded. Check your internet connection and refresh the page.</div>
     <div id="location-message" class="location-message" role="alert" hidden></div>
@@ -1100,7 +1153,8 @@
       style: "croatian-storms-map-style",
       terrainEnabled: "croatian-storms-terrain-enabled",
       terrainStrength: "croatian-storms-terrain-strength",
-      bilogoraRadarEnabled: "croatian-storms-bilogora-radar-enabled"
+      bilogoraRadarEnabled: "croatian-storms-bilogora-radar-enabled",
+      radarSitesVisible: "croatian-storms-radar-sites-visible"
     };
     const storedMapStyle = localStorage.getItem(mapPreferenceKeys.style);
     const storedTerrainEnabled = localStorage.getItem(mapPreferenceKeys.terrainEnabled);
@@ -1679,6 +1733,79 @@
         return;
       }
       fetchBilogoraRadar().catch(handleBilogoraRadarLoadFailure);
+    });
+
+    function activateBilogoraRadarSite() {
+      if (bilogoraRadarLoading) {
+        return;
+      }
+      if (!bilogoraRadarEnabled) {
+        bilogoraRadarToggle.click();
+        return;
+      }
+      startBilogoraRadarAutoRefresh();
+      if (bilogoraRadarImageUrl) {
+        syncBilogoraRadarLayer();
+        bilogoraRadarStatus.textContent = bilogoraRadarLastSuccessStatus;
+        return;
+      }
+      fetchBilogoraRadar().catch(handleBilogoraRadarLoadFailure);
+    }
+
+    const radarSites = [{
+      code: "HRBIL",
+      name: "Bilogora",
+      coordinates: [17.200460080057383, 45.88352719321847]
+    }];
+    const radarSitesToggle = document.getElementById("radar-sites-toggle");
+    const radarSiteMarkers = new Map();
+    let radarSitesVisible = localStorage.getItem(mapPreferenceKeys.radarSitesVisible) !== "false";
+
+    function updateRadarSitesToggle() {
+      radarSitesToggle.setAttribute("aria-pressed", String(radarSitesVisible));
+      radarSitesToggle.setAttribute(
+        "aria-label",
+        radarSitesVisible ? "Sakrij radarske lokacije" : "Prikaži radarske lokacije"
+      );
+    }
+
+    function syncRadarSiteMarkers() {
+      if (!radarSitesVisible) {
+        radarSiteMarkers.forEach(function (marker) {
+          marker.remove();
+        });
+        radarSiteMarkers.clear();
+        return;
+      }
+      radarSites.forEach(function (site) {
+        if (radarSiteMarkers.has(site.code)) {
+          return;
+        }
+        const markerElement = document.createElement("button");
+        markerElement.className = "radar-site-marker";
+        markerElement.type = "button";
+        markerElement.textContent = site.code;
+        markerElement.title = `${site.name} radar`;
+        markerElement.addEventListener("click", function (event) {
+          event.stopPropagation();
+          activateBilogoraRadarSite();
+        });
+        const marker = new maplibregl.Marker({
+          element: markerElement,
+          anchor: "center"
+        }).setLngLat(site.coordinates).addTo(map);
+        markerElement.setAttribute("aria-label", `Učitaj radar ${site.name} (${site.code})`);
+        radarSiteMarkers.set(site.code, marker);
+      });
+    }
+
+    updateRadarSitesToggle();
+    syncRadarSiteMarkers();
+    radarSitesToggle.addEventListener("click", function () {
+      radarSitesVisible = !radarSitesVisible;
+      localStorage.setItem(mapPreferenceKeys.radarSitesVisible, String(radarSitesVisible));
+      updateRadarSitesToggle();
+      syncRadarSiteMarkers();
     });
 
     const measurementSourceId = "distance-measurement";
