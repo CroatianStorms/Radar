@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bilogora radar data test</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #101512;
+      color: #e8eee8;
+    }
+
+    body {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 32px 20px;
+    }
+
+    h1 { margin-top: 0; font-size: 1.6rem; }
+    p { color: #b7c2b8; line-height: 1.5; }
+
+    button {
+      border: 0;
+      border-radius: 8px;
+      padding: 11px 16px;
+      background: #b9f28c;
+      color: #142012;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:disabled { cursor: wait; opacity: .65; }
+
+    #status {
+      margin: 20px 0 10px;
+      color: #b9f28c;
+      min-height: 1.5em;
+    }
+
+    pre {
+      overflow: auto;
+      padding: 16px;
+      border: 1px solid #354239;
+      border-radius: 8px;
+      background: #171e19;
+      color: #dce8dd;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+<body>
+  <h1>Bilogora ODIM/HDF5 diagnostic</h1>
+  <p>
+    This isolated test fetches a recent Bilogora radar volume and reads its
+    HDF5 groups and metadata in the browser. It does not change or draw on the map.
+  </p>
+  <button id="load-button" type="button">Read latest available volume</button>
+  <p id="status" role="status" aria-live="polite">Ready.</p>
+  <pre id="result">No file read yet.</pre>
+
+  <script type="module">
+    const apiUrl = new URL(
+      "https://api.meteogate.eu/eu-eumetnet-weather-radar/collections/observations/locations/0-191-0-hrbil"
+    );
+    const button = document.querySelector("#load-button");
+    const status = document.querySelector("#status");
+    const result = document.querySelector("#result");
+
+    function getAttributeValues(group) {
+      return Object.fromEntries(
+        Object.entries(group.attrs || {}).map(([key, attribute]) => [
+          key,
+          attribute?.value ?? attribute
+        ])
+      );
+    }
+
+    function findLatestFile(coverages) {
+      const links = new Map();
+      for (const coverage of coverages) {
+        for (const link of coverage.links || []) {
+          if (link.type !== "application/x-odim") continue;
+          const timestamp = link.href.match(/@(\d{8}T\d{4})@/)?.[1];
+          if (timestamp) links.set(timestamp, link);
+        }
+      }
+
+      return [...links.entries()]
+        .sort(([left], [right]) => right.localeCompare(left))[0]?.[1];
+    }
+
+    function describeVolume(file) {
+      const sweeps = [];
+      for (const key of file.keys().filter(name => /^dataset\d+$/.test(name))) {
+        const sweep = file.get(key);
+        const dataGroups = sweep.keys().filter(name => /^data\d+$/.test(name));
+        sweeps.push({
+          path: key,
+          sweepMetadata: getAttributeValues(sweep.get("what")),
+          locationMetadata: getAttributeValues(sweep.get("where")),
+          quantities: dataGroups.map(groupName => {
+            const group = sweep.get(groupName);
+            const data = group.get("data");
+            return {
+              group: groupName,
+              quantityMetadata: getAttributeValues(group.get("what")),
+              shape: data.shape,
+              dtype: data.dtype
+            };
+          })
+        });
+      }
+
+      return {
+        volumeMetadata: getAttributeValues(file.get("what")),
+        radarLocation: getAttributeValues(file.get("where")),
+        sweepCount: sweeps.length,
+        sweeps
+      };
+    }
+
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      result.textContent = "";
+      let h5wasm;
+      let filename;
+      let file;
+
+      try {
+        status.textContent = "1/4 — Requesting recent Bilogora scan metadata…";
+        const end = new Date();
+        const start = new Date(end.getTime() - 60 * 60 * 1000);
+        apiUrl.search = new URLSearchParams({
+          datetime: `${start.toISOString()}/${end.toISOString()}`,
+          standard_name: "DBZH",
+          method: "scan",
+          format: "ODIM",
+          f: "CoverageJSON"
+        });
+
+        const metadataResponse = await fetch(apiUrl);
+        if (!metadataResponse.ok) {
+          throw new Error(`ORD metadata request failed (HTTP ${metadataResponse.status}).`);
+        }
+        const metadata = await metadataResponse.json();
+        const scanCount = metadata.coverages?.length || 0;
+        const download = findLatestFile(metadata.coverages || []);
+        if (!download) {
+          throw new Error("No recent ODIM download link was returned for Bilogora.");
+        }
+
+        status.textContent = `2/4 — ${scanCount} scan metadata entries found. Downloading volume…`;
+        const volumeResponse = await fetch(download.href);
+        if (!volumeResponse.ok) {
+          throw new Error(`ODIM download failed (HTTP ${volumeResponse.status}).`);
+        }
+        const bytes = new Uint8Array(await volumeResponse.arrayBuffer());
+
+        status.textContent = "3/4 — Loading the HDF5 reader…";
+        h5wasm = await import(
+          "https://cdn.jsdelivr.net/npm/h5wasm@latest/dist/esm/hdf5_hl.js"
+        );
+        await h5wasm.ready;
+
+        filename = `/bilogora-${Date.now()}.h5`;
+        h5wasm.FS.writeFile(filename, bytes);
+        file = new h5wasm.File(filename, "r");
+
+        status.textContent = "4/4 — Reading sweep and quantity metadata…";
+        const report = describeVolume(file);
+        result.textContent = JSON.stringify({
+          scanMetadataEntries: scanCount,
+          selectedScanTime: download.href.match(/@(\d{8}T\d{4})@/)?.[1] || null,
+          downloadedBytes: bytes.length,
+          hdf5SignatureValid:
+            bytes[0] === 0x89 && bytes[1] === 0x48 && bytes[2] === 0x44 &&
+            bytes[3] === 0x46 && bytes[4] === 0x0d && bytes[5] === 0x0a &&
+            bytes[6] === 0x1a && bytes[7] === 0x0a,
+          ...report
+        }, (_, value) => typeof value === "bigint" ? value.toString() : value, 2);
+        status.textContent = "Done — HDF5 structure and metadata were read successfully.";
+      } catch (error) {
+        status.textContent = "The diagnostic stopped with an error.";
+        result.textContent = error instanceof Error ? error.stack || error.message : String(error);
+      } finally {
+        if (file) file.close();
+        if (filename && h5wasm) h5wasm.FS.unlink(filename);
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
