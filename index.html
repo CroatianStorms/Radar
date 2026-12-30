@@ -1477,9 +1477,15 @@
         !bilogoraRadarCoordinates || !map.isStyleLoaded()) {
         return;
       }
-      if (!map.getSource(bilogoraRadarSourceId)) {
+      const radarSource = map.getSource(bilogoraRadarSourceId);
+      if (!radarSource) {
         map.addSource(bilogoraRadarSourceId, {
           type: "image",
+          url: bilogoraRadarImageUrl,
+          coordinates: bilogoraRadarCoordinates
+        });
+      } else {
+        radarSource.updateImage({
           url: bilogoraRadarImageUrl,
           coordinates: bilogoraRadarCoordinates
         });
@@ -1496,7 +1502,7 @@
           id: bilogoraRadarLayerId,
           type: "raster",
           source: bilogoraRadarSourceId,
-          paint: { "raster-opacity": 0.85 }
+          paint: { "raster-opacity": 0.85, "raster-fade-duration": 0 }
         }, firstRoad ? firstRoad.id : (firstSymbol ? firstSymbol.id : undefined));
       }
     }
