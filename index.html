@@ -1,0 +1,2199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101412">
+  <meta name="description" content="Explore real-time radar data and weather conditions across Croatia with CroatianStorms, an interactive radar application.">
+  <title>CroatianStorms — radarska aplikacija</title>
+  <link rel="icon" type="image/png" href="images/favicon-512x512.png">
+  <link rel="preconnect" href="https://tiles.openfreemap.org">
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #101412;
+      color: #f2f4ee;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+      --muted: #9ba69d;
+      --line: rgba(235, 243, 232, .1);
+      --panel: rgba(21, 27, 24, .88);
+      --accent: #c5f36b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-width: 320px;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+
+    button { font: inherit; }
+
+    .map-shell {
+      position: relative;
+      width: 100%;
+      height: 100vh;
+      min-height: 560px;
+      overflow: hidden;
+      background: #171e1a;
+      --side-panel-width: min(288px, calc(100% - 20px));
+      --header-inset: 32px;
+      --brand-width: 155.6px;
+    }
+
+    #map {
+      position: absolute;
+      inset: 0;
+    }
+
+    .topbar {
+      position: absolute;
+      z-index: 4;
+      top: 26px;
+      right: 32px;
+      left: 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .side-panel {
+      position: absolute;
+      z-index: 3;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: var(--side-panel-width);
+      overflow-y: auto;
+      padding: 104px 16px 24px;
+      border-right: 1px solid var(--line);
+      background: rgba(16, 20, 18, .96);
+      box-shadow: 16px 0 40px rgba(0, 0, 0, .2);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      transform: translateX(-100%);
+      visibility: hidden;
+      transition: transform .28s ease, visibility 0s linear .28s;
+    }
+
+    .side-panel.is-open {
+      transform: translateX(0);
+      visibility: visible;
+      transition: transform .28s ease;
+    }
+
+    .panel-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(27, 32, 29, .9);
+    }
+
+    .panel-tab {
+      padding: 8px 5px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 650;
+      transition: border-color .2s ease, background .2s ease, box-shadow .2s ease, color .2s ease;
+    }
+
+    .panel-tab:hover {
+      border-color: rgba(197, 243, 107, .45);
+      background: #202921;
+      color: #f2f4ee;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .25);
+    }
+
+    .panel-tab[aria-selected="true"] {
+      border-color: rgba(197, 243, 107, .6);
+      background: #202921;
+      color: #f2f4ee;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .25);
+    }
+
+    .panel-tab:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .tab-content {
+      padding: 20px 8px;
+    }
+
+    #map-content { padding-inline: 0; }
+
+    .tab-content h2 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .map-settings-card {
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(21, 27, 24, .82);
+      box-shadow: inset 0 1px 0 rgba(235, 243, 232, .03);
+    }
+
+    .map-settings-card + .map-settings-card { margin-top: 14px; }
+
+    .map-settings-card h2 {
+      margin: 0;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .tab-content p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .map-style-list {
+      display: grid;
+      gap: 8px;
+      margin-top: 16px;
+    }
+
+    .map-style-option,
+    .customizer-toggle {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(27, 32, 29, .72);
+      color: #f2f4ee;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color .2s ease, background .2s ease, box-shadow .2s ease;
+    }
+
+    .map-style-option:hover,
+    .map-style-option[aria-pressed="true"],
+    .customizer-toggle:hover,
+    .customizer-toggle[aria-pressed="true"] {
+      border-color: rgba(197, 243, 107, .6);
+      background: #202921;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .25);
+    }
+
+    .map-style-option:focus-visible,
+    .customizer-toggle:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .map-style-name {
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .customizer-toggle {
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .map-style-provider {
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .terrain-strength {
+      display: grid;
+      gap: 10px;
+      padding: 2px 4px 4px;
+    }
+
+    .terrain-strength[hidden] { display: none; }
+
+    .terrain-strength-label {
+      display: flex;
+      justify-content: space-between;
+      color: #d3dbd2;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .terrain-strength-value { color: var(--accent); }
+
+    .terrain-strength input {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .map-customizer {
+      display: grid;
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .customizer-toggle,
+    .style-row,
+    .boundary-row,
+    .customizer-control {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .style-customizer fieldset {
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+
+    .style-customizer fieldset:disabled { opacity: .48; }
+
+    .style-row-label {
+      min-width: 0;
+      color: #e2e8e0;
+      font-size: 12px;
+      line-height: 1.25;
+    }
+
+    .style-row-label small {
+      display: block;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .style-row-controls {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .style-color {
+      width: 32px;
+      height: 28px;
+      padding: 2px;
+      border: 1px solid rgba(235, 243, 232, .35);
+      border-radius: 6px;
+      background: #202521;
+      cursor: pointer;
+    }
+
+    .style-color::-webkit-color-swatch-wrapper { padding: 0; }
+    .style-color::-webkit-color-swatch { border: 0; border-radius: 4px; }
+    .style-color::-moz-color-swatch { border: 0; border-radius: 4px; }
+
+    .road-visibility-button {
+      min-width: 0;
+      flex: 1;
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: rgba(27, 32, 29, .72);
+      color: #f2f4ee;
+      cursor: pointer;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 650;
+      line-height: 1.2;
+      text-align: left;
+      transition: border-color .2s ease, background .2s ease, box-shadow .2s ease;
+    }
+
+    .road-visibility-button small {
+      display: block;
+      margin-top: 1px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 400;
+      line-height: 1.15;
+    }
+
+    .road-visibility-button:hover,
+    .road-visibility-button[aria-pressed="true"] {
+      border-color: rgba(197, 243, 107, .6);
+      background: #202921;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .25);
+    }
+
+    .road-visibility-button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .style-switch {
+      position: relative;
+      width: 40px;
+      height: 24px;
+      flex: 0 0 auto;
+      margin: 0;
+      appearance: none;
+      border: 0;
+      border-radius: 999px;
+      background: #464d48;
+      cursor: pointer;
+      transition: background .18s ease;
+    }
+
+    .style-switch::after {
+      position: absolute;
+      top: 1.5px;
+      left: 3px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 2px solid #000;
+      background: #f5f7f3;
+      content: "";
+      transition: transform .18s ease;
+    }
+
+    .style-switch:checked { background: var(--accent); }
+    .style-switch:checked::after { transform: translateX(16px); }
+    .style-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .boundary-group + .boundary-group {
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+    }
+
+    .boundary-group-title {
+      margin: 0 0 8px;
+      color: #b7c0b8;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+
+    .boundary-row + .boundary-row,
+    .customizer-control + .customizer-control { margin-top: 8px; }
+
+    .customizer-control > span,
+    .boundary-row > span {
+      color: #dce3db;
+      font-size: 12px;
+    }
+
+    .customizer-select {
+      min-width: 94px;
+      padding: 7px 9px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #292e2b;
+      color: #f2f4ee;
+      font: inherit;
+      font-size: 12px;
+    }
+
+    .customizer-slider {
+      display: grid;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .customizer-slider label {
+      display: flex;
+      justify-content: space-between;
+      color: #dce3db;
+      font-size: 12px;
+    }
+
+    .customizer-slider output { color: var(--accent); font-weight: 650; }
+
+    .customizer-slider input {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .brand, .map-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(18, 23, 20, .74);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      pointer-events: auto;
+    }
+
+    .brand-actions {
+      display: flex;
+      align-items: center;
+      pointer-events: auto;
+    }
+
+    .brand {
+      position: relative;
+      z-index: 1;
+      padding: 3px 6px;
+      border: 1px solid var(--line);
+      color: inherit;
+      cursor: pointer;
+      text-decoration: none;
+      transition: border-color .2s ease, background .2s ease, box-shadow .2s ease;
+    }
+
+    .panel-close {
+      position: absolute;
+      z-index: 0;
+      top: 50%;
+      left: calc((var(--side-panel-width) - var(--header-inset) + var(--brand-width)) / 2 - 18px - var(--side-panel-width));
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(18, 23, 20, .82);
+      color: #eff3ea;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transform: translateY(-50%);
+      visibility: hidden;
+      transition: left .28s ease, visibility 0s linear .28s, border-color .2s ease, background .2s ease, box-shadow .2s ease;
+    }
+
+    .panel-close svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+    }
+
+    .map-shell.panel-open .panel-close {
+      left: calc((var(--side-panel-width) - var(--header-inset) + var(--brand-width)) / 2 - 18px);
+      visibility: visible;
+      transition: left .28s ease, border-color .2s ease, background .2s ease, box-shadow .2s ease;
+    }
+
+    .panel-close:hover {
+      border-color: rgba(197, 243, 107, .45);
+      background: #202921;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .25);
+    }
+
+    .panel-close:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .brand img {
+      display: block;
+      width: 142px;
+      height: auto;
+    }
+
+    .brand:hover,
+    .brand[aria-expanded="true"] {
+      border-color: rgba(197, 243, 107, .45);
+      background: #202921;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .25);
+    }
+
+    .brand:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .map-status {
+      padding: 10px 14px;
+      color: #d3dbd2;
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px rgba(197, 243, 107, .8);
+    }
+
+    .map-control:focus-visible {
+      outline: 2px solid #fff;
+      outline-offset: 3px;
+    }
+
+    .map-controls {
+      position: absolute;
+      z-index: 2;
+      right: 32px;
+      bottom: 86px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .map-control {
+      position: relative;
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(18, 23, 20, .82);
+      color: #eff3ea;
+      cursor: pointer;
+      font-size: 20px;
+      line-height: 1;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: border-color .2s ease, background .2s ease, box-shadow .2s ease;
+    }
+
+    #locate-me { font-size: 24px; }
+
+    #measure-distance svg {
+      width: 20px;
+      height: 20px;
+    }
+
+    .map-control::after,
+    .panel-close::after {
+      position: absolute;
+      top: 50%;
+      right: calc(100% + 9px);
+      padding: 7px 10px;
+      transform: translateY(-50%);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: rgba(18, 23, 20, .96);
+      color: #f2f4ee;
+      content: attr(data-tooltip);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity .06s ease, visibility .06s ease;
+    }
+
+    .panel-close::after {
+      right: auto;
+      left: calc(100% + 9px);
+    }
+
+    .map-control:hover::after,
+    .map-control:focus-visible::after,
+    .panel-close:hover::after,
+    .panel-close:focus-visible::after {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .customizer-tooltip {
+      position: fixed;
+      z-index: 20;
+      width: max-content;
+      max-width: min(360px, calc(100vw - 16px));
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: rgba(18, 23, 20, .96);
+      color: #f2f4ee;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.3;
+      pointer-events: none;
+    }
+
+    .map-control:hover {
+      border-color: rgba(197, 243, 107, .45);
+      background: #202921;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .25);
+    }
+
+    .map-control[aria-pressed="true"] {
+      border-color: rgba(197, 243, 107, .6);
+      background: #202921;
+      box-shadow: 0 0 12px rgba(197, 243, 107, .25);
+    }
+
+    .map-control:disabled {
+      cursor: wait;
+      opacity: .65;
+    }
+
+    .user-location-marker {
+      position: relative;
+      width: 16px;
+      height: 16px;
+      border: 2px solid #c5f36b;
+      border-radius: 50%;
+      background: #278cf0;
+    }
+
+    .user-location-marker::after {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100%;
+      height: 100%;
+      border: 2px solid var(--accent);
+      border-radius: 50%;
+      content: "";
+      animation: location-pulse 1.8s ease-out infinite;
+      pointer-events: none;
+    }
+
+    @keyframes location-pulse {
+      from {
+        transform: translate(-50%, -50%) scale(0);
+        opacity: .75;
+      }
+      to {
+        transform: translate(-50%, -50%) scale(4);
+        opacity: 0;
+      }
+    }
+
+    .footer-note {
+      position: absolute;
+      z-index: 2;
+      bottom: 28px;
+      left: 32px;
+      color: #c1cac1;
+      font-size: 11px;
+      letter-spacing: .04em;
+      pointer-events: none;
+      transition: left .28s ease, max-width .28s ease, color .2s ease;
+    }
+
+    .map-shell.panel-open .footer-note {
+      left: calc(var(--side-panel-width) + 40px);
+      max-width: calc(100% - var(--side-panel-width) - 64px);
+      overflow-wrap: anywhere;
+    }
+
+    .footer-note strong {
+      color: #f2f4ee;
+      font-weight: 600;
+      transition: color .2s ease;
+    }
+
+    .map-shell.light-map-style .footer-note {
+      color: #26312b;
+    }
+
+    .map-shell.light-map-style .footer-note strong {
+      color: #111813;
+    }
+
+    .map-shell.satellite-map-style .footer-note {
+      color: #e7eee8;
+      text-shadow: 0 1px 4px #000, 0 0 8px #000;
+    }
+
+    .map-shell.satellite-map-style .footer-note strong {
+      color: #fff;
+    }
+
+    .map-error {
+      position: absolute;
+      z-index: 3;
+      right: 24px;
+      bottom: 24px;
+      max-width: min(360px, calc(100vw - 48px));
+      padding: 12px 16px;
+      border: 1px solid rgba(255, 160, 140, .3);
+      border-radius: 8px;
+      background: #281d1a;
+      color: #ffd1c4;
+      font-size: 13px;
+    }
+
+    .location-message {
+      position: absolute;
+      z-index: 3;
+      bottom: 76px;
+      left: 32px;
+      max-width: min(360px, calc(100vw - 64px));
+      padding: 12px 16px;
+      border: 1px solid rgba(255, 160, 140, .3);
+      border-radius: 8px;
+      background: rgba(40, 29, 26, .94);
+      color: #ffd1c4;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .maplibregl-ctrl-bottom-right { right: 16px; bottom: 12px; }
+    .maplibregl-ctrl-attrib {
+      border: 1px solid var(--line) !important;
+      border-radius: 6px 0 0 0;
+      background: rgba(18, 23, 20, .78) !important;
+      color: #d2d9d0 !important;
+      font-size: 10px;
+      backdrop-filter: blur(10px);
+    }
+    .maplibregl-ctrl-attrib a { color: #d2d9d0 !important; }
+    .maplibregl-ctrl-logo { display: none !important; }
+
+    @media (max-width: 640px) {
+      .map-shell {
+        min-height: 520px;
+        --side-panel-width: min(272px, calc(80vw - 9.6px));
+        --header-inset: 18px;
+        --brand-width: 125.6px;
+      }
+      .topbar { top: 18px; right: 18px; left: 18px; gap: 8px; }
+      .brand img { width: 112px; }
+      .side-panel { padding: 88px 14px 20px; }
+      .map-status { gap: 8px; padding: 9px 8px; font-size: 9px; }
+      .map-controls { right: 18px; bottom: 88px; }
+      .footer-note { bottom: 24px; left: 24px; max-width: 180px; line-height: 1.6; }
+      .map-shell.panel-open .footer-note {
+        left: calc(var(--side-panel-width) + 32px);
+        max-width: calc(100% - var(--side-panel-width) - 40px);
+      }
+      .location-message { bottom: 76px; left: 18px; max-width: calc(100vw - 72px); }
+      .maplibregl-ctrl-bottom-right { right: 8px; bottom: 7px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+      .user-location-marker::after { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="map-shell">
+    <div id="map" role="application" aria-label="Interactive map centered on Croatia"></div>
+    <aside id="side-panel" class="side-panel" aria-label="Postavke karte" aria-hidden="true">
+      <div class="panel-tabs" role="tablist" aria-label="Kartični izbornik">
+        <button class="panel-tab" id="radar-tab" type="button" role="tab" aria-selected="true" aria-controls="radar-content" tabindex="0">Radar</button>
+        <button class="panel-tab" id="map-tab" type="button" role="tab" aria-selected="false" aria-controls="map-content" tabindex="-1">Karta</button>
+        <button class="panel-tab" id="layers-tab" type="button" role="tab" aria-selected="false" aria-controls="layers-content" tabindex="-1">Slojevi</button>
+      </div>
+      <section class="tab-content" id="radar-content" role="tabpanel" aria-labelledby="radar-tab">
+        <h2>Radar</h2>
+        <p>Radarski prikaz bit će dostupan ovdje.</p>
+      </section>
+      <section class="tab-content" id="layers-content" role="tabpanel" aria-labelledby="layers-tab" hidden>
+        <h2>Slojevi</h2>
+        <p>Slojevi karte bit će dostupni ovdje.</p>
+      </section>
+      <section class="tab-content" id="map-content" role="tabpanel" aria-labelledby="map-tab" hidden>
+        <section class="map-settings-card" aria-labelledby="available-maps-heading">
+          <h2 id="available-maps-heading">Podloga karte</h2>
+          <div class="map-style-list" role="group" aria-label="Odabir stila karte">
+            <button class="map-style-option" type="button" data-map-style="dark" aria-pressed="true">
+              <span class="map-style-name">Dark</span>
+              <span class="map-style-provider">OpenFreeMap</span>
+            </button>
+            <button class="map-style-option" type="button" data-map-style="positron" aria-pressed="false">
+              <span class="map-style-name">Positron</span>
+              <span class="map-style-provider">OpenFreeMap</span>
+            </button>
+            <button class="map-style-option" type="button" data-map-style="liberty" aria-pressed="false">
+              <span class="map-style-name">Liberty</span>
+              <span class="map-style-provider">OpenFreeMap</span>
+            </button>
+            <button class="map-style-option" type="button" data-map-style="satellite" aria-pressed="false">
+              <span class="map-style-name">Satellite</span>
+              <span class="map-style-provider">EOxCloudless</span>
+            </button>
+          </div>
+        </section>
+        <section class="map-settings-card" aria-labelledby="map-layers-heading">
+          <h2 id="map-layers-heading">Slojevi karte</h2>
+          <div class="map-style-list" role="group" aria-label="Slojevi karte">
+            <button class="map-style-option" id="terrain-toggle" type="button" aria-pressed="false">
+              <span class="map-style-name">Teren (sjenčanje)</span>
+              <span class="map-style-provider">Mapterhorn</span>
+            </button>
+            <div class="terrain-strength" id="terrain-strength" hidden>
+              <label class="terrain-strength-label" for="terrain-strength-slider">
+                <span>Jačina sjenčanja</span>
+                <output class="terrain-strength-value" id="terrain-strength-value" for="terrain-strength-slider">75%</output>
+              </label>
+              <input id="terrain-strength-slider" type="range" min="0" max="100" step="1" value="75" aria-label="Jačina sjenčanja">
+            </div>
+          </div>
+        </section>
+        <section class="map-settings-card style-customizer" id="road-customizer" aria-labelledby="road-customizer-heading">
+          <h2 id="road-customizer-heading">Izgled cesta</h2>
+          <div class="map-customizer">
+            <button class="customizer-toggle" id="roads-custom-enabled" type="button" aria-pressed="false" aria-controls="road-style-controls" aria-describedby="customizer-tooltip" data-tooltip="Mijenja izgled default cesta na kartama">Uređivanje izgleda cesta</button>
+            <fieldset id="road-style-controls" disabled>
+              <div class="style-row">
+                <button class="road-visibility-button" type="button" data-road-visible="motorway" aria-pressed="true" aria-label="Show interstates">Autoceste<small>Motorway</small></button>
+                <span class="style-row-controls"><input class="style-color" type="color" data-road-color="motorway" value="#25ed19" aria-label="Interstate color"></span>
+              </div>
+              <div class="style-row">
+                <button class="road-visibility-button" type="button" data-road-visible="trunk" aria-pressed="true" aria-label="Show major highways">Brze ceste<small>Trunk</small></button>
+                <span class="style-row-controls"><input class="style-color" type="color" data-road-color="trunk" value="#00d9e8" aria-label="Major highway color"></span>
+              </div>
+              <div class="style-row">
+                <button class="road-visibility-button" type="button" data-road-visible="primary" aria-pressed="true" aria-label="Show state highways">Državne ceste<small>Primary</small></button>
+                <span class="style-row-controls"><input class="style-color" type="color" data-road-color="primary" value="#ffe28d" aria-label="State highway color"></span>
+              </div>
+              <div class="style-row">
+                <button class="road-visibility-button" type="button" data-road-visible="secondary" aria-pressed="true" aria-label="Show county and regional roads">Županijske &amp; Općinske<small>Secondary</small></button>
+                <span class="style-row-controls"><input class="style-color" type="color" data-road-color="secondary" value="#cfb980" aria-label="County and regional road color"></span>
+              </div>
+              <div class="style-row">
+                <button class="road-visibility-button" type="button" data-road-visible="tertiary" aria-pressed="true" aria-label="Show local paved roads">Lokalne (Asfaltirane)<small>Tertiary paved</small></button>
+                <span class="style-row-controls"><input class="style-color" type="color" data-road-color="tertiary" value="#bca875" aria-label="Local paved road color"></span>
+              </div>
+              <div class="style-row">
+                <button class="road-visibility-button" type="button" data-road-visible="track" aria-pressed="true" aria-label="Show local unpaved roads">Lokalne (Neasfaltirane)<small>Tertiary unpaved / Track</small></button>
+                <span class="style-row-controls"><input class="style-color" type="color" data-road-color="track" value="#bb6262" aria-label="Local unpaved road color"></span>
+              </div>
+              <div class="style-row">
+                <button class="road-visibility-button" type="button" data-road-visible="minor" aria-pressed="true" aria-label="Show residential and minor roads">Ulice &amp; Male ceste<small>Minor / Service</small></button>
+                <span class="style-row-controls"><input class="style-color" type="color" data-road-color="minor" value="#bd6565" aria-label="Residential and minor road color"></span>
+              </div>
+              <div class="style-row">
+                <button class="road-visibility-button" type="button" data-road-visible="path" aria-pressed="true" aria-label="Show alleys and service roads">Uličice &amp; Servisne ceste<small>Path</small></button>
+                <span class="style-row-controls"><input class="style-color" type="color" data-road-color="path" value="#a5a5a5" aria-label="Alley and service road color"></span>
+              </div>
+              <label class="customizer-control">
+                <span>Širina cesta</span>
+                <select class="customizer-select" id="road-width" aria-label="Road width">
+                  <option value="0.5">0.5 px</option>
+                  <option value="1">1 px</option>
+                  <option value="1.5">1.5 px</option>
+                  <option value="2" selected>2 px</option>
+                  <option value="2.5">2.5 px</option>
+                  <option value="3">3 px</option>
+                </select>
+              </label>
+              <label class="style-row">
+                <span class="style-row-label">Oznaka cesta</span>
+                <input class="style-switch" id="route-markers-visible" type="checkbox" checked aria-label="Show route markers">
+              </label>
+              <div class="customizer-slider">
+                <label for="route-marker-size"><span>Veličina oznake cesta</span><output id="route-marker-size-value" for="route-marker-size">100%</output></label>
+                <input id="route-marker-size" type="range" min="50" max="200" step="10" value="100" aria-label="Route marker size">
+              </div>
+            </fieldset>
+          </div>
+        </section>
+        <section class="map-settings-card style-customizer" id="boundary-customizer" aria-labelledby="boundary-customizer-heading">
+          <h2 id="boundary-customizer-heading">Granice</h2>
+          <div class="map-customizer">
+            <button class="customizer-toggle" id="boundaries-custom-enabled" type="button" aria-pressed="false" aria-controls="boundary-style-controls" aria-describedby="customizer-tooltip" data-tooltip="Mijenja izgled default granica na kartama">Uređivanje izgleda granica</button>
+            <fieldset id="boundary-style-controls" disabled>
+              <div class="boundary-group">
+                <h3 class="boundary-group-title">Županije</h3>
+                <div class="boundary-row"><span>Vidljivost</span><span class="style-row-controls"><input class="style-color" type="color" data-boundary-color="state" value="#eeeeee" aria-label="State boundary color"><input class="style-switch" type="checkbox" data-boundary-visible="state" aria-label="Show state boundaries"></span></div>
+                <div class="boundary-row"><span>Širina</span><select class="customizer-select" data-boundary-width="state" aria-label="State boundary width"><option value="minimum">Minimalna</option><option value="medium">Srednja</option><option value="maximum">Maksimalna</option></select></div>
+              </div>
+              <div class="boundary-group">
+                <h3 class="boundary-group-title">Države</h3>
+                <div class="boundary-row"><span>Vidljivost</span><span class="style-row-controls"><input class="style-color" type="color" data-boundary-color="country" value="#ffffff" aria-label="Country boundary color"><input class="style-switch" type="checkbox" data-boundary-visible="country" checked aria-label="Show country boundaries"></span></div>
+                <div class="boundary-row"><span>Širina</span><select class="customizer-select" data-boundary-width="country" aria-label="Country boundary width"><option value="minimum">Minimalna</option><option value="medium">Srednja</option><option value="maximum">Maksimalna</option></select></div>
+              </div>
+            </fieldset>
+          </div>
+        </section>
+        <section class="map-settings-card style-customizer" id="city-customizer" aria-labelledby="city-customizer-heading">
+          <h2 id="city-customizer-heading">Oznake gradova</h2>
+          <div class="map-customizer">
+            <button class="customizer-toggle" id="cities-custom-enabled" type="button" aria-pressed="false" aria-controls="city-label-controls" aria-describedby="customizer-tooltip" data-tooltip="Mijenja izgled default oznaka gradova na kartama">Uređivanje oznaka gradova</button>
+            <fieldset id="city-label-controls" disabled>
+              <label class="customizer-control"><span>Vidljivost</span><input class="style-switch" id="city-labels-visible" type="checkbox" checked aria-label="Show city labels"></label>
+              <label class="customizer-control"><span>Gustoća</span><select class="customizer-select" id="city-label-density" aria-label="City label density"><option value="very-low">Vrlo niska</option><option value="low">Niska</option><option value="medium">Srednja</option><option value="high">Visoka</option><option value="very-high">Vrlo visoka</option></select></label>
+              <label class="customizer-control"><span>Font</span><select class="customizer-select" id="city-label-font" aria-label="City label font"><option value="Noto Sans Regular">Noto Sans Regular</option><option value="Noto Sans Italic">Noto Sans Italic</option><option value="Noto Sans Bold">Noto Sans Bold</option></select></label>
+              <div class="customizer-slider">
+                <label for="city-label-size"><span>Veličina fonta</span><output id="city-label-size-value" for="city-label-size">100%</output></label>
+                <input id="city-label-size" type="range" min="70" max="180" step="5" value="100" aria-label="City label font size">
+              </div>
+            </fieldset>
+          </div>
+        </section>
+      </section>
+    </aside>
+    <header class="topbar">
+      <div class="brand-actions">
+        <button class="brand" id="panel-toggle" type="button" aria-label="Otvori izbornik" aria-controls="side-panel" aria-expanded="false">
+          <img src="images/Croatian_Storms_transparent.png" alt="Croatian Storms">
+        </button>
+        <button class="panel-close" id="panel-close" type="button" aria-label="Zatvori izbornik" title="Zatvori izbornik" data-tooltip="Zatvori izbornik" aria-hidden="true" disabled>
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="m3 3 10 10M13 3 3 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="map-status"><span class="status-dot" aria-hidden="true"></span>Open map · Croatia</div>
+    </header>
+
+    <nav class="map-controls" aria-label="Map controls">
+      <button class="map-control" id="zoom-in" type="button" aria-label="Približi" data-tooltip="Približi">+</button>
+      <button class="map-control" id="zoom-out" type="button" aria-label="Udalji" data-tooltip="Udalji">−</button>
+      <button class="map-control" id="locate-me" type="button" aria-label="Moja lokacija" aria-pressed="false" data-tooltip="Moja lokacija">⌖</button>
+      <button class="map-control" id="measure-distance" type="button" aria-label="Udaljenost" aria-pressed="false" data-tooltip="Udaljenost">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="m4 17 13-13 4 4L8 21l-4-4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="m14 7 3 3m-6 0 2 2m-6 0 3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </nav>
+
+    <div class="footer-note"><strong id="cursor-coordinate">44° 36′ 00″ N&nbsp; 16° 18′ 00″ E</strong><br><span id="footer-quote">Twister (1996.): Periodically, nature will in a kind of a psychotic fit, go completely randomly mad.</span></div>
+    <div id="map-error" class="map-error" role="alert" hidden>Map tiles could not be loaded. Check your internet connection and refresh the page.</div>
+    <div id="location-message" class="location-message" role="alert" hidden></div>
+  </main>
+  <div id="customizer-tooltip" class="customizer-tooltip" role="tooltip" hidden></div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/pmtiles@4.3.0/dist/pmtiles.js"></script>
+  <script>
+    const quotes = [
+      "Twister (1996.): Periodically, nature will in a kind of a psychotic fit, go completely randomly mad.",
+      "The Day After Tomorrow (2004): Nature is a force of its own.",
+      "Albert Einstein: Look deep into nature, and then you will understand everything better.",
+      "Edward Lorenz: Does the flap of a butterfly's wings in Brazil set off a tornado in Texas?",
+      "The sky is not the limit. It's only the beginning of the storm.",
+      "Twister (1996.): It's the wonder of nature, baby!",
+      "Nature doesn't negotiate. It simply reminds us who's in charge.",
+      "We spend our lives trying to understand nature, yet sometimes all we can do is stand back and watch.",
+      "The storm is a reminder that even in chaos, there is beauty.",
+      "There is no fury on Earth quite like the fury of the atmosphere.",
+      "The weather is a great metaphor for life — sometimes it's calm, sometimes it's stormy.",
+      "Aristotle: In all things of nature there is something of the marvelous.",
+      "The same storm that brings destruction can also reveal the most extraordinary beauty.",
+      "We are not chasing storms. We are chasing the moments when nature reveals its true power.",
+      "Respect the storm. Fear the silence before it.",
+      "The atmosphere is a beautiful kind of chaos.",
+      "Where chaos meets beauty, nature puts on a show.",
+      "Mother Nature doesn't need a reason. She just needs the right conditions.",
+      "Storm chasers: We chase what most people run from."
+    ];
+    const footerQuote = document.getElementById("footer-quote");
+    let quoteIndex = Math.floor(Math.random() * quotes.length);
+    footerQuote.textContent = quotes[quoteIndex];
+    window.setInterval(function () {
+      quoteIndex = (quoteIndex + 1) % quotes.length;
+      footerQuote.textContent = quotes[quoteIndex];
+    }, 10000);
+
+    const croatia = { center: [16.3, 44.6], zoom: 6.2 };
+    const mapStyleUrls = {
+      dark: "https://tiles.openfreemap.org/styles/dark",
+      positron: "https://tiles.openfreemap.org/styles/positron",
+      liberty: "https://tiles.openfreemap.org/styles/liberty",
+      satellite: "https://tiles.openfreemap.org/styles/bright"
+    };
+    function removeRailLayers(previousStyle, nextStyle) {
+      nextStyle.layers = nextStyle.layers.filter(function (layer) {
+        return !/rail/i.test(layer.id);
+      });
+      return nextStyle;
+    }
+    function addSatelliteBaseLayer(previousStyle, nextStyle) {
+      removeRailLayers(previousStyle, nextStyle);
+      nextStyle.layers = nextStyle.layers.filter(function (layer) {
+        return !/ferry/i.test(layer.id);
+      });
+      nextStyle.sources.satelliteSource = {
+        type: "raster",
+        tiles: ["https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg"],
+        tileSize: 256,
+        attribution: '<a href="https://cloudless.eox.at/" target="_blank">EOxCloudless</a> by <a href="https://eox.at/" target="_blank">EOX</a> (modified Copernicus Sentinel data 2016), <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a>'
+      };
+      const firstTransportationLayer = nextStyle.layers.find(function (layer) {
+        return layer["source-layer"] === "transportation";
+      });
+      const satelliteLayer = {
+        id: "eoxcloudless-satellite-2016",
+        type: "raster",
+        source: "satelliteSource",
+        paint: { "raster-opacity": 1 }
+      };
+      if (firstTransportationLayer) {
+        nextStyle.layers.splice(nextStyle.layers.indexOf(firstTransportationLayer), 0, satelliteLayer);
+      } else {
+        nextStyle.layers.push(satelliteLayer);
+      }
+      return nextStyle;
+    }
+    function transformBaseMapStyle(previousStyle, nextStyle, styleName) {
+      if (styleName === "satellite") {
+        addSatelliteBaseLayer(previousStyle, nextStyle);
+      } else if (styleName === "liberty") {
+        removeRailLayers(previousStyle, nextStyle);
+      }
+      const roadsEnabled = document.getElementById("roads-custom-enabled").getAttribute("aria-pressed") === "true";
+      const boundariesEnabled = document.getElementById("boundaries-custom-enabled").getAttribute("aria-pressed") === "true";
+      const citiesEnabled = document.getElementById("cities-custom-enabled").getAttribute("aria-pressed") === "true";
+      nextStyle.layers = nextStyle.layers.filter(function (layer) {
+        if (
+          roadsEnabled &&
+          layer["source-layer"] === "transportation" &&
+          ((layer.type === "line" && !/(rail|ferry|pier)/i.test(layer.id)) ||
+            (layer.type === "fill" && !/pier/i.test(layer.id)))
+        ) {
+          return false;
+        }
+        if (boundariesEnabled && layer["source-layer"] === "boundary" && layer.type === "line") {
+          return false;
+        }
+        if (citiesEnabled && layer["source-layer"] === "place" && layer.type === "symbol") {
+          return false;
+        }
+        return true;
+      });
+      return nextStyle;
+    }
+    const mapterhornProtocol = new pmtiles.Protocol({
+      metadata: true,
+      errorOnMissingTile: true
+    });
+    maplibregl.addProtocol("mapterhorn", async function (params, abortController) {
+      const tile = params.url.replace("mapterhorn://", "").split("/").map(Number);
+      const zoom = tile[0];
+      const x = tile[1];
+      const y = tile[2];
+      const archive = zoom <= 12 ? "planet" : `${zoom - 6}-${x >> (zoom - 6)}-${y >> (zoom - 6)}`;
+      const url = `pmtiles://https://download.mapterhorn.com/${archive}.pmtiles/${zoom}/${x}/${y}.webp`;
+      const response = await mapterhornProtocol.tile({ ...params, url: url }, abortController);
+      if (response.data === null) {
+        throw new Error(`Mapterhorn hillshade tile z=${zoom} x=${x} y=${y} was not found.`);
+      }
+      return response;
+    });
+    const mapPreferenceKeys = {
+      style: "croatian-storms-map-style",
+      terrainEnabled: "croatian-storms-terrain-enabled",
+      terrainStrength: "croatian-storms-terrain-strength"
+    };
+    const storedMapStyle = localStorage.getItem(mapPreferenceKeys.style);
+    const storedTerrainEnabled = localStorage.getItem(mapPreferenceKeys.terrainEnabled);
+    const storedTerrainStrengthValue = localStorage.getItem(mapPreferenceKeys.terrainStrength);
+    const storedTerrainStrength = storedTerrainStrengthValue === null ? NaN : Number(storedTerrainStrengthValue);
+    let currentMapStyle = Object.prototype.hasOwnProperty.call(mapStyleUrls, storedMapStyle) ? storedMapStyle : "dark";
+    let terrainEnabled = storedTerrainEnabled === "true";
+    const terrainStrength = document.getElementById("terrain-strength-slider");
+    const terrainStrengthContainer = document.getElementById("terrain-strength");
+    const terrainStrengthValue = document.getElementById("terrain-strength-value");
+    const mapShell = document.querySelector(".map-shell");
+    const customizationStorageKey = "croatian-storms-map-customizations";
+    let storedCustomizations = null;
+    const savedCustomizations = localStorage.getItem(customizationStorageKey);
+    if (savedCustomizations) {
+      try {
+        storedCustomizations = JSON.parse(savedCustomizations);
+      } catch (error) {
+        console.error("Could not read saved map customization settings.", error);
+      }
+    }
+    function restoreCustomizationSettings() {
+      if (!storedCustomizations || typeof storedCustomizations !== "object") {
+        return;
+      }
+      const setChecked = function (selector, value) {
+        if (typeof value === "boolean") {
+          document.querySelector(selector).checked = value;
+        }
+      };
+      const setPressed = function (selector, value) {
+        if (typeof value === "boolean") {
+          document.querySelector(selector).setAttribute("aria-pressed", String(value));
+        }
+      };
+      setPressed("#roads-custom-enabled", storedCustomizations.roadsEnabled);
+      setPressed("#boundaries-custom-enabled", storedCustomizations.boundariesEnabled);
+      setPressed("#cities-custom-enabled", storedCustomizations.citiesEnabled);
+      setChecked("#city-labels-visible", storedCustomizations.cityLabelsVisible);
+      setChecked("#route-markers-visible", storedCustomizations.routeMarkersVisible);
+      const routeMarkerSize = Number(storedCustomizations.routeMarkerSize);
+      if (Number.isInteger(routeMarkerSize) && routeMarkerSize >= 50 && routeMarkerSize <= 200 && routeMarkerSize % 10 === 0) {
+        document.getElementById("route-marker-size").value = String(routeMarkerSize);
+      }
+      const roadWidth = Number(storedCustomizations.roadWidth);
+      if (Number.isInteger(roadWidth) && roadWidth >= 1 && roadWidth <= 10) {
+        document.getElementById("road-width").value = String(Math.min(roadWidth, 3));
+      } else if (roadWidth >= 0.5 && roadWidth <= 3 && Number.isInteger(roadWidth * 2)) {
+        document.getElementById("road-width").value = String(roadWidth);
+      }
+      ["motorway", "trunk", "primary", "secondary", "tertiary", "track", "minor", "path"].forEach(function (road) {
+        const color = storedCustomizations.roadColors && storedCustomizations.roadColors[road];
+        const visible = storedCustomizations.roadVisibility && storedCustomizations.roadVisibility[road];
+        if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) {
+          document.querySelector(`[data-road-color="${road}"]`).value = color;
+        }
+        const visibilityButton = document.querySelector(`[data-road-visible="${road}"]`);
+        if (typeof visible === "boolean") {
+          visibilityButton.setAttribute("aria-pressed", String(visible));
+        }
+      });
+      ["state", "country"].forEach(function (boundary) {
+        const color = storedCustomizations.boundaryColors && storedCustomizations.boundaryColors[boundary];
+        const visible = storedCustomizations.boundaryVisibility && storedCustomizations.boundaryVisibility[boundary];
+        const width = storedCustomizations.boundaryWidths && storedCustomizations.boundaryWidths[boundary];
+        if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) {
+          document.querySelector(`[data-boundary-color="${boundary}"]`).value = color;
+        }
+        setChecked(`[data-boundary-visible="${boundary}"]`, visible);
+        if (["minimum", "medium", "maximum"].includes(width)) {
+          document.querySelector(`[data-boundary-width="${boundary}"]`).value = width;
+        }
+      });
+      if (["very-low", "low", "medium", "high", "very-high"].includes(storedCustomizations.cityDensity)) {
+        document.getElementById("city-label-density").value = storedCustomizations.cityDensity;
+      }
+      const cityFont = storedCustomizations.cityFont === "Noto Sans Medium"
+        ? "Noto Sans Regular"
+        : storedCustomizations.cityFont;
+      if (["Noto Sans Regular", "Noto Sans Italic", "Noto Sans Bold"].includes(cityFont)) {
+        document.getElementById("city-label-font").value = cityFont;
+      }
+      const citySize = Number(storedCustomizations.citySize);
+      if (Number.isInteger(citySize) && citySize >= 70 && citySize <= 180) {
+        document.getElementById("city-label-size").value = String(citySize);
+      }
+    }
+    restoreCustomizationSettings();
+    [
+      ["#roads-custom-enabled", "#road-style-controls"],
+      ["#boundaries-custom-enabled", "#boundary-style-controls"],
+      ["#cities-custom-enabled", "#city-label-controls"]
+    ].forEach(function (entry) {
+      const master = document.querySelector(entry[0]);
+      document.querySelector(entry[1]).disabled = master.getAttribute("aria-pressed") !== "true";
+    });
+    document.getElementById("city-label-size-value").value = `${document.getElementById("city-label-size").value}%`;
+    document.getElementById("route-marker-size-value").value = `${document.getElementById("route-marker-size").value}%`;
+    if (Number.isInteger(storedTerrainStrength) && storedTerrainStrength >= 0 && storedTerrainStrength <= 100) {
+      terrainStrength.value = String(storedTerrainStrength);
+    }
+    terrainStrengthValue.value = `${terrainStrength.value}%`;
+    terrainStrengthContainer.hidden = !terrainEnabled;
+    document.getElementById("terrain-toggle").setAttribute("aria-pressed", String(terrainEnabled));
+    document.querySelectorAll(".map-style-option[data-map-style]").forEach(function (button) {
+      const selectedStyle = button.getAttribute("data-map-style");
+      button.setAttribute("aria-pressed", String(selectedStyle === currentMapStyle));
+    });
+    mapShell.classList.toggle("light-map-style", currentMapStyle === "positron" || currentMapStyle === "liberty");
+    mapShell.classList.toggle("satellite-map-style", currentMapStyle === "satellite");
+    async function initializeMap() {
+      let initialMapStyle = mapStyleUrls[currentMapStyle];
+      if (currentMapStyle === "satellite" || currentMapStyle === "liberty") {
+        const response = await fetch(initialMapStyle);
+        if (!response.ok) {
+          throw new Error(`Could not load the ${currentMapStyle} map style (HTTP ${response.status}).`);
+        }
+        const loadedStyle = await response.json();
+        initialMapStyle = currentMapStyle === "satellite"
+          ? addSatelliteBaseLayer(null, loadedStyle)
+          : removeRailLayers(null, loadedStyle);
+      }
+    const map = new maplibregl.Map({
+      container: "map",
+      style: initialMapStyle,
+      center: croatia.center,
+      zoom: croatia.zoom,
+      attributionControl: false,
+      pitchWithRotate: false,
+      dragRotate: false
+    });
+    map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+
+    const measurementSourceId = "distance-measurement";
+    const measurementLayerIds = [
+      "distance-measurement-fill",
+      "distance-measurement-ring",
+      "distance-measurement-line",
+      "distance-measurement-points",
+      "distance-measurement-label"
+    ];
+    const measurementButton = document.getElementById("measure-distance");
+    let distanceMeasurementEnabled = false;
+    let measurementStart = null;
+    let measurementEnd = null;
+    let measurementComplete = false;
+    let measurementDragging = false;
+    let measurementMoved = false;
+    let measurementClickStarted = false;
+    let suppressMeasurementClick = false;
+
+    function getMeasurementDistanceMeters(start, end) {
+      const earthRadiusMeters = 6371008.8;
+      const toRadians = Math.PI / 180;
+      const latitudeDifference = (end.lat - start.lat) * toRadians;
+      const longitudeDifference = (end.lng - start.lng) * toRadians;
+      const startLatitude = start.lat * toRadians;
+      const endLatitude = end.lat * toRadians;
+      const haversine = Math.sin(latitudeDifference / 2) ** 2
+        + Math.cos(startLatitude) * Math.cos(endLatitude) * Math.sin(longitudeDifference / 2) ** 2;
+      return 2 * earthRadiusMeters * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+    }
+
+    function createMeasurementFeatures() {
+      if (!measurementStart || !measurementEnd) {
+        return [];
+      }
+      const coordinates = [
+        [measurementStart.lng, measurementStart.lat],
+        [measurementEnd.lng, measurementEnd.lat]
+      ];
+      const distanceMeters = getMeasurementDistanceMeters(measurementStart, measurementEnd);
+      const features = [];
+      if (distanceMeters > 0) {
+        const angularDistance = distanceMeters / 6371008.8;
+        const latitude = measurementStart.lat * Math.PI / 180;
+        const longitude = measurementStart.lng * Math.PI / 180;
+        const circleCoordinates = [];
+        for (let index = 0; index <= 72; index += 1) {
+          const bearing = index * 2 * Math.PI / 72;
+          const circleLatitude = Math.asin(
+            Math.sin(latitude) * Math.cos(angularDistance)
+            + Math.cos(latitude) * Math.sin(angularDistance) * Math.cos(bearing)
+          );
+          const circleLongitude = longitude + Math.atan2(
+            Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(latitude),
+            Math.cos(angularDistance) - Math.sin(latitude) * Math.sin(circleLatitude)
+          );
+          circleCoordinates.push([circleLongitude * 180 / Math.PI, circleLatitude * 180 / Math.PI]);
+        }
+        circleCoordinates.push(circleCoordinates[0]);
+        features.push({
+          type: "Feature",
+          properties: { kind: "range" },
+          geometry: { type: "Polygon", coordinates: [circleCoordinates] }
+        });
+        features.push({
+          type: "Feature",
+          properties: { kind: "line" },
+          geometry: { type: "LineString", coordinates: coordinates }
+        });
+      }
+      features.push({
+        type: "Feature",
+        properties: { kind: "point" },
+        geometry: { type: "Point", coordinates: coordinates[0] }
+      });
+      if (distanceMeters > 0) {
+        features.push({
+          type: "Feature",
+          properties: { kind: "point" },
+          geometry: { type: "Point", coordinates: coordinates[1] }
+        });
+        const distanceLabel = distanceMeters < 1000
+          ? `${Math.round(distanceMeters)} m`
+          : `${(distanceMeters / 1000).toFixed(1)} km`;
+        features.push({
+          type: "Feature",
+          properties: { kind: "label", label: distanceLabel },
+          geometry: {
+            type: "Point",
+            coordinates: [
+              (measurementStart.lng + measurementEnd.lng) / 2,
+              (measurementStart.lat + measurementEnd.lat) / 2
+            ]
+          }
+        });
+      }
+      return features;
+    }
+
+    function updateMeasurementSource() {
+      const source = map.getSource(measurementSourceId);
+      if (source) {
+        source.setData({ type: "FeatureCollection", features: createMeasurementFeatures() });
+      }
+    }
+
+    function ensureMeasurementLayers() {
+      if (!map.isStyleLoaded()) {
+        return;
+      }
+      if (!map.getSource(measurementSourceId)) {
+        map.addSource(measurementSourceId, {
+          type: "geojson",
+          data: { type: "FeatureCollection", features: createMeasurementFeatures() }
+        });
+      }
+      if (!map.getLayer(measurementLayerIds[0])) {
+        map.addLayer({
+          id: measurementLayerIds[0],
+          type: "fill",
+          source: measurementSourceId,
+          filter: ["==", ["get", "kind"], "range"],
+          paint: { "fill-color": "#398fff", "fill-opacity": 0.12 }
+        });
+      }
+      if (!map.getLayer(measurementLayerIds[1])) {
+        map.addLayer({
+          id: measurementLayerIds[1],
+          type: "line",
+          source: measurementSourceId,
+          filter: ["==", ["get", "kind"], "range"],
+          paint: { "line-color": "#55a5ff", "line-width": 3, "line-opacity": 0.9 }
+        });
+      }
+      if (!map.getLayer(measurementLayerIds[2])) {
+        map.addLayer({
+          id: measurementLayerIds[2],
+          type: "line",
+          source: measurementSourceId,
+          filter: ["==", ["get", "kind"], "line"],
+          layout: { "line-cap": "round" },
+          paint: { "line-color": "#55a5ff", "line-width": 3 }
+        });
+      }
+      if (!map.getLayer(measurementLayerIds[3])) {
+        map.addLayer({
+          id: measurementLayerIds[3],
+          type: "circle",
+          source: measurementSourceId,
+          filter: ["==", ["get", "kind"], "point"],
+          paint: {
+            "circle-radius": 6,
+            "circle-color": "#168cff",
+            "circle-stroke-color": "#ffffff",
+            "circle-stroke-width": 2
+          }
+        });
+      }
+      if (!map.getLayer(measurementLayerIds[4])) {
+        map.addLayer({
+          id: measurementLayerIds[4],
+          type: "symbol",
+          source: measurementSourceId,
+          filter: ["==", ["get", "kind"], "label"],
+          layout: {
+            "text-field": ["get", "label"],
+            "text-font": ["Noto Sans Regular"],
+            "text-size": 16,
+            "text-offset": [0, -0.8],
+            "text-allow-overlap": true
+          },
+          paint: {
+            "text-color": "#58aaff",
+            "text-halo-color": "#101412",
+            "text-halo-width": 2
+          }
+        });
+      }
+      updateMeasurementSource();
+    }
+
+    function clearDistanceMeasurement() {
+      measurementStart = null;
+      measurementEnd = null;
+      measurementComplete = false;
+      measurementDragging = false;
+      measurementMoved = false;
+      measurementClickStarted = false;
+      updateMeasurementSource();
+    }
+
+    function setDistanceMeasurementEnabled(enabled) {
+      distanceMeasurementEnabled = enabled;
+      measurementButton.setAttribute("aria-pressed", String(enabled));
+      if (enabled) {
+        map.dragPan.disable();
+        map.getCanvas().style.cursor = "crosshair";
+        ensureMeasurementLayers();
+      } else {
+        clearDistanceMeasurement();
+        map.dragPan.enable();
+        map.getCanvas().style.cursor = "";
+      }
+    }
+
+    map.on("styledata", ensureMeasurementLayers);
+    map.on("idle", ensureMeasurementLayers);
+
+    function removeTerrainLayer() {
+      if (map.getLayer("mapterhorn-hillshade")) {
+        map.removeLayer("mapterhorn-hillshade");
+      }
+      if (map.getSource("mapterhorn-dem")) {
+        map.removeSource("mapterhorn-dem");
+      }
+    }
+
+    function syncTerrainLayer() {
+      if (!map.isStyleLoaded()) {
+        return;
+      }
+      if (!terrainEnabled) {
+        removeTerrainLayer();
+        return;
+      }
+      if (map.getLayer("mapterhorn-hillshade")) {
+        return;
+      }
+      if (map.getSource("mapterhorn-dem")) {
+        map.removeSource("mapterhorn-dem");
+      }
+
+      map.addSource("mapterhorn-dem", {
+        type: "raster-dem",
+        tiles: ["mapterhorn://{z}/{x}/{y}"],
+        encoding: "terrarium",
+        tileSize: 512,
+        attribution: '<a href="https://mapterhorn.com/attribution">© Mapterhorn</a>'
+      });
+      const hillshadeLayer = {
+        id: "mapterhorn-hillshade",
+        type: "hillshade",
+        source: "mapterhorn-dem",
+        paint: {
+          "hillshade-exaggeration": Number(terrainStrength.value) / 100,
+          "hillshade-shadow-color": "#26312b",
+          "hillshade-highlight-color": "#f2f4ee"
+        }
+      };
+      const labelLayer = map.getStyle().layers.find(function (layer) {
+        return layer.type === "symbol";
+      });
+      map.addLayer(hillshadeLayer, labelLayer ? labelLayer.id : undefined);
+    }
+
+    let terrainSyncScheduled = false;
+    function scheduleTerrainLayerSync() {
+      if (!terrainEnabled || map.getLayer("mapterhorn-hillshade") || terrainSyncScheduled) {
+        return;
+      }
+      terrainSyncScheduled = true;
+      window.setTimeout(function () {
+        terrainSyncScheduled = false;
+        syncTerrainLayer();
+      }, 0);
+    }
+
+    const terrainToggle = document.getElementById("terrain-toggle");
+    terrainToggle.addEventListener("click", function () {
+      terrainEnabled = !terrainEnabled;
+      terrainToggle.setAttribute("aria-pressed", String(terrainEnabled));
+      terrainStrengthContainer.hidden = !terrainEnabled;
+      localStorage.setItem(mapPreferenceKeys.terrainEnabled, String(terrainEnabled));
+      syncTerrainLayer();
+    });
+
+    terrainStrength.addEventListener("input", function () {
+      terrainStrengthValue.value = `${terrainStrength.value}%`;
+      localStorage.setItem(mapPreferenceKeys.terrainStrength, terrainStrength.value);
+      if (map.getLayer("mapterhorn-hillshade")) {
+        map.setPaintProperty("mapterhorn-hillshade", "hillshade-exaggeration", Number(terrainStrength.value) / 100);
+      }
+    });
+
+    const customizedLayerVisibility = new Map();
+    const customizationLayerIds = [];
+    let mapCustomizationsApplied = false;
+    function saveCustomizationSettings() {
+      const roadColors = {};
+      const roadVisibility = {};
+      const boundaryColors = {};
+      const boundaryVisibility = {};
+      const boundaryWidths = {};
+      document.querySelectorAll("[data-road-color]").forEach(function (input) {
+        roadColors[input.getAttribute("data-road-color")] = input.value;
+      });
+      document.querySelectorAll("[data-road-visible]").forEach(function (button) {
+        roadVisibility[button.getAttribute("data-road-visible")] = button.getAttribute("aria-pressed") === "true";
+      });
+      document.querySelectorAll("[data-boundary-color]").forEach(function (input) {
+        boundaryColors[input.getAttribute("data-boundary-color")] = input.value;
+      });
+      document.querySelectorAll("[data-boundary-visible]").forEach(function (input) {
+        boundaryVisibility[input.getAttribute("data-boundary-visible")] = input.checked;
+      });
+      document.querySelectorAll("[data-boundary-width]").forEach(function (input) {
+        boundaryWidths[input.getAttribute("data-boundary-width")] = input.value;
+      });
+      localStorage.setItem(customizationStorageKey, JSON.stringify({
+        roadsEnabled: document.getElementById("roads-custom-enabled").getAttribute("aria-pressed") === "true",
+        roadWidth: document.getElementById("road-width").value,
+        routeMarkersVisible: document.getElementById("route-markers-visible").checked,
+        routeMarkerSize: document.getElementById("route-marker-size").value,
+        roadColors: roadColors,
+        roadVisibility: roadVisibility,
+        boundariesEnabled: document.getElementById("boundaries-custom-enabled").getAttribute("aria-pressed") === "true",
+        boundaryColors: boundaryColors,
+        boundaryVisibility: boundaryVisibility,
+        boundaryWidths: boundaryWidths,
+        citiesEnabled: document.getElementById("cities-custom-enabled").getAttribute("aria-pressed") === "true",
+        cityLabelsVisible: document.getElementById("city-labels-visible").checked,
+        cityDensity: document.getElementById("city-label-density").value,
+        cityFont: document.getElementById("city-label-font").value,
+        citySize: document.getElementById("city-label-size").value
+      }));
+    }
+
+    function removeCustomizationLayers() {
+      customizationLayerIds.forEach(function (layerId) {
+        if (map.getLayer(layerId)) {
+          map.removeLayer(layerId);
+        }
+      });
+      customizationLayerIds.length = 0;
+      customizedLayerVisibility.forEach(function (visibility, layerId) {
+        if (map.getLayer(layerId)) {
+          map.setLayoutProperty(layerId, "visibility", visibility);
+        }
+      });
+      customizedLayerVisibility.clear();
+    }
+
+    function hideDefaultLayer(layer) {
+      if (!customizedLayerVisibility.has(layer.id)) {
+        customizedLayerVisibility.set(layer.id, map.getLayoutProperty(layer.id, "visibility") || "visible");
+      }
+      map.setLayoutProperty(layer.id, "visibility", "none");
+    }
+
+    function addCustomizationLayer(layer, beforeId) {
+      const firstSymbolLayer = map.getStyle().layers.find(function (styleLayer) {
+        return styleLayer.type === "symbol";
+      });
+      map.addLayer(layer, beforeId || (firstSymbolLayer ? firstSymbolLayer.id : undefined));
+      customizationLayerIds.push(layer.id);
+    }
+
+    function applyRoadCustomizations(styleLayers) {
+      const roadWidth = Number(document.getElementById("road-width").value);
+      styleLayers.forEach(function (layer) {
+        if (layer["source-layer"] !== "transportation") {
+          return;
+        }
+        if (layer.type === "line" && !/(rail|ferry|pier)/i.test(layer.id)) {
+          hideDefaultLayer(layer);
+        } else if (layer.type === "fill" && !/pier/i.test(layer.id)) {
+          hideDefaultLayer(layer);
+        }
+      });
+      const roads = [
+        { id: "motorway", filter: ["match", ["get", "class"], ["motorway"], true, false] },
+        { id: "trunk", filter: ["match", ["get", "class"], ["trunk"], true, false] },
+        { id: "primary", filter: ["match", ["get", "class"], ["primary"], true, false] },
+        { id: "secondary", filter: ["match", ["get", "class"], ["secondary"], true, false] },
+        {
+          id: "tertiary",
+          filter: ["all", ["==", ["get", "class"], "tertiary"], ["!", ["match", ["get", "surface"], ["unpaved", "gravel", "fine_gravel", "dirt", "ground", "earth", "mud", "sand", "compacted"], true, false]]]
+        },
+        {
+          id: "track",
+          filter: ["any", ["==", ["get", "class"], "track"], ["all", ["==", ["get", "class"], "tertiary"], ["match", ["get", "surface"], ["unpaved", "gravel", "fine_gravel", "dirt", "ground", "earth", "mud", "sand", "compacted"], true, false]]]
+        },
+        { id: "minor", filter: ["match", ["get", "class"], ["minor", "service"], true, false] },
+        { id: "path", filter: ["match", ["get", "class"], ["path"], true, false] }
+      ];
+      roads.forEach(function (road) {
+        if (document.querySelector(`[data-road-visible="${road.id}"]`).getAttribute("aria-pressed") !== "true") {
+          return;
+        }
+        const color = document.querySelector(`[data-road-color="${road.id}"]`).value;
+        addCustomizationLayer({
+          id: `custom-road-${road.id}-outline`,
+          type: "line",
+          source: "openmaptiles",
+          "source-layer": "transportation",
+          filter: road.filter,
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": "#000000",
+            "line-width": roadWidth + 3
+          }
+        });
+        addCustomizationLayer({
+          id: `custom-road-${road.id}`,
+          type: "line",
+          source: "openmaptiles",
+          "source-layer": "transportation",
+          filter: road.filter,
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": color,
+            "line-width": roadWidth
+          }
+        });
+      });
+    }
+
+    function applyRouteMarkerVisibility(styleLayers) {
+      const markersVisible = document.getElementById("route-markers-visible").checked;
+      const markerScale = Number(document.getElementById("route-marker-size").value) / 100;
+      styleLayers.forEach(function (layer) {
+        if (
+          layer["source-layer"] === "transportation_name" &&
+          layer.type === "symbol" &&
+          (/shield/i.test(layer.id) || layer.id === "highway_name_motorway")
+        ) {
+          if (!markersVisible) {
+            hideDefaultLayer(layer);
+          }
+          if (layer.layout && layer.layout["icon-image"]) {
+            map.setLayoutProperty(layer.id, "icon-size", markerScale);
+          }
+          if (layer.layout && layer.layout["text-field"]) {
+            map.setLayoutProperty(layer.id, "text-size", 10 * markerScale);
+          }
+        }
+      });
+    }
+
+    function applyBoundaryCustomizations(styleLayers) {
+      styleLayers.forEach(function (layer) {
+        if (layer["source-layer"] === "boundary" && layer.type === "line") {
+          hideDefaultLayer(layer);
+        }
+      });
+      const boundaries = [
+        { id: "state", adminLevel: 4 },
+        { id: "country", adminLevel: 2 }
+      ];
+      const widths = { minimum: .7, medium: 1.35, maximum: 2.2 };
+      boundaries.forEach(function (boundary) {
+        if (!document.querySelector(`[data-boundary-visible="${boundary.id}"]`).checked) {
+          return;
+        }
+        const widthChoice = document.querySelector(`[data-boundary-width="${boundary.id}"]`).value;
+        const width = widths[widthChoice];
+        addCustomizationLayer({
+          id: `custom-boundary-${boundary.id}`,
+          type: "line",
+          source: "openmaptiles",
+          "source-layer": "boundary",
+          filter: ["==", ["get", "admin_level"], boundary.adminLevel],
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": document.querySelector(`[data-boundary-color="${boundary.id}"]`).value,
+            "line-width": ["interpolate", ["linear"], ["zoom"], 4, width * .65, 12, width, 18, width * 1.6],
+            "line-opacity": .95
+          }
+        });
+      });
+    }
+
+    function applyCityLabelCustomizations(styleLayers) {
+      styleLayers.forEach(function (layer) {
+        if (layer["source-layer"] === "place" && layer.type === "symbol") {
+          hideDefaultLayer(layer);
+        }
+      });
+      if (!document.getElementById("city-labels-visible").checked) {
+        return;
+      }
+      function placeClassFilter(classes) {
+        return ["match", ["get", "class"], classes, true, false];
+      }
+      const labelGroupsByDensity = {
+        "very-low": [
+          {
+            id: "major-cities",
+            filter: ["all", ["==", ["get", "class"], "city"], ["<=", ["coalesce", ["get", "rank"], 99], 3]]
+          },
+          {
+            id: "other-cities",
+            minzoom: 8,
+            filter: ["all", ["==", ["get", "class"], "city"], [">", ["coalesce", ["get", "rank"], 99], 3]]
+          },
+          { id: "towns", minzoom: 11, filter: placeClassFilter(["town"]) },
+          { id: "villages-and-suburbs", minzoom: 13, filter: placeClassFilter(["village", "suburb"]) },
+          { id: "hamlets", minzoom: 17, filter: placeClassFilter(["hamlet"]) }
+        ],
+        low: [
+          { id: "cities", filter: placeClassFilter(["city"]) },
+          { id: "towns", minzoom: 10, filter: placeClassFilter(["town"]) },
+          { id: "villages-and-suburbs", minzoom: 12, filter: placeClassFilter(["village", "suburb"]) },
+          { id: "hamlets", minzoom: 15, filter: placeClassFilter(["hamlet"]) }
+        ],
+        medium: [
+          { id: "cities-and-towns", filter: placeClassFilter(["city", "town"]) },
+          { id: "villages-and-suburbs", minzoom: 11, filter: placeClassFilter(["village", "suburb"]) },
+          { id: "hamlets", minzoom: 15, filter: placeClassFilter(["hamlet"]) }
+        ],
+        high: [
+          { id: "all", filter: placeClassFilter(["city", "town", "village", "hamlet", "suburb"]) }
+        ],
+        "very-high": [
+          { id: "all", filter: placeClassFilter(["city", "town", "village", "hamlet", "suburb", "isolated_dwelling", "neighbourhood"]) }
+        ]
+      };
+      const density = document.getElementById("city-label-density").value;
+      const isLightStyle = currentMapStyle === "positron" || currentMapStyle === "liberty";
+      const fontSize = Number(document.getElementById("city-label-size").value) / 100;
+      const firstPlaceLayer = styleLayers.find(function (layer) {
+        return layer["source-layer"] === "place" && layer.type === "symbol";
+      });
+      (labelGroupsByDensity[density] || labelGroupsByDensity.medium).forEach(function (group) {
+        const labelLayer = {
+          id: `custom-city-labels-${density}-${group.id}`,
+          type: "symbol",
+          source: "openmaptiles",
+          "source-layer": "place",
+          filter: group.filter,
+          layout: {
+            "text-field": ["coalesce", ["get", "name:latin"], ["get", "name_en"], ["get", "name"]],
+            "text-font": [document.getElementById("city-label-font").value],
+            "text-size": ["interpolate", ["linear"], ["zoom"], 4, 10 * fontSize, 12, 12 * fontSize, 16, 15 * fontSize],
+            "text-anchor": "center",
+            "text-max-width": 9,
+            "text-allow-overlap": false,
+            "text-ignore-placement": false
+          },
+          paint: {
+            "text-color": isLightStyle ? "#252923" : "#f5f4ee",
+            "text-halo-color": isLightStyle ? "#ffffff" : "#18201b",
+            "text-halo-width": 1.5
+          }
+        };
+        if (group.minzoom !== undefined) {
+          labelLayer.minzoom = group.minzoom;
+        }
+        addCustomizationLayer(labelLayer, firstPlaceLayer ? firstPlaceLayer.id : undefined);
+      });
+    }
+
+    function syncMapCustomizations() {
+      if (mapCustomizationsApplied || !map.isStyleLoaded() || !map.getSource("openmaptiles")) {
+        return;
+      }
+      mapCustomizationsApplied = true;
+      removeCustomizationLayers();
+      const styleLayers = map.getStyle().layers.slice();
+      applyRouteMarkerVisibility(styleLayers);
+      if (document.getElementById("roads-custom-enabled").getAttribute("aria-pressed") === "true") {
+        applyRoadCustomizations(styleLayers);
+      }
+      if (document.getElementById("boundaries-custom-enabled").getAttribute("aria-pressed") === "true") {
+        applyBoundaryCustomizations(styleLayers);
+      }
+      if (document.getElementById("cities-custom-enabled").getAttribute("aria-pressed") === "true") {
+        applyCityLabelCustomizations(styleLayers);
+      }
+    }
+
+    function setBaseMapStyle(styleName) {
+      removeCustomizationLayers();
+      removeTerrainLayer();
+      mapCustomizationsApplied = false;
+      map.setStyle(
+        mapStyleUrls[styleName],
+        {
+          transformStyle: function (previousStyle, nextStyle) {
+            return transformBaseMapStyle(previousStyle, nextStyle, styleName);
+          }
+        }
+      );
+      map.once("idle", function () {
+        scheduleTerrainLayerSync();
+        syncMapCustomizations();
+      });
+      map.once("style.load", function () {
+        scheduleTerrainLayerSync();
+      });
+    }
+
+    [
+      ["#roads-custom-enabled", "#road-style-controls"],
+      ["#boundaries-custom-enabled", "#boundary-style-controls"],
+      ["#cities-custom-enabled", "#city-label-controls"]
+    ].forEach(function (entry) {
+      const master = document.querySelector(entry[0]);
+      const controls = document.querySelector(entry[1]);
+      master.addEventListener("click", function () {
+        const isEnabled = master.getAttribute("aria-pressed") !== "true";
+        master.setAttribute("aria-pressed", String(isEnabled));
+        controls.disabled = !isEnabled;
+        saveCustomizationSettings();
+        mapCustomizationsApplied = false;
+        if (isEnabled) {
+          syncMapCustomizations();
+        } else {
+          setBaseMapStyle(currentMapStyle);
+        }
+      });
+    });
+    document.querySelectorAll(".style-customizer fieldset input, .style-customizer fieldset select").forEach(function (control) {
+      const eventName = control.type === "range" || control.type === "color" ? "input" : "change";
+      control.addEventListener(eventName, function () {
+        if (control.id === "city-label-size") {
+          document.getElementById("city-label-size-value").value = `${control.value}%`;
+        } else if (control.id === "route-marker-size") {
+          document.getElementById("route-marker-size-value").value = `${control.value}%`;
+        }
+        saveCustomizationSettings();
+        mapCustomizationsApplied = false;
+        syncMapCustomizations();
+      });
+    });
+    document.querySelectorAll(".road-visibility-button").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const isVisible = button.getAttribute("aria-pressed") !== "true";
+        button.setAttribute("aria-pressed", String(isVisible));
+        saveCustomizationSettings();
+        mapCustomizationsApplied = false;
+        syncMapCustomizations();
+      });
+    });
+
+    document.querySelectorAll(".map-style-option").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const selectedStyle = button.getAttribute("data-map-style");
+        if (!selectedStyle) {
+          return;
+        }
+        if (selectedStyle === currentMapStyle || !mapStyleUrls[selectedStyle]) {
+          return;
+        }
+
+        currentMapStyle = selectedStyle;
+        localStorage.setItem(mapPreferenceKeys.style, selectedStyle);
+        mapShell.classList.toggle("light-map-style", selectedStyle === "positron" || selectedStyle === "liberty");
+        mapShell.classList.toggle("satellite-map-style", selectedStyle === "satellite");
+        document.querySelectorAll(".map-style-option[data-map-style]").forEach(function (option) {
+          option.setAttribute("aria-pressed", String(option === button));
+        });
+        setBaseMapStyle(selectedStyle);
+      });
+    });
+    map.on("style.load", scheduleTerrainLayerSync);
+    map.on("styledata", scheduleTerrainLayerSync);
+    map.on("idle", scheduleTerrainLayerSync);
+    map.on("render", scheduleTerrainLayerSync);
+    map.on("styledata", syncMapCustomizations);
+    map.on("idle", syncMapCustomizations);
+    map.on("render", syncMapCustomizations);
+    map.once("load", function () {
+      map.once("idle", syncMapCustomizations);
+    });
+    const cursorCoordinate = document.getElementById("cursor-coordinate");
+    const locateButton = document.getElementById("locate-me");
+    const locationMessage = document.getElementById("location-message");
+    const panel = document.getElementById("side-panel");
+    const panelToggle = document.getElementById("panel-toggle");
+    const panelClose = document.getElementById("panel-close");
+    const customizerTooltip = document.getElementById("customizer-tooltip");
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    let locationMarker;
+    let activeCustomizerTooltipButton = null;
+
+    function positionCustomizerTooltip() {
+      if (!activeCustomizerTooltipButton) {
+        return;
+      }
+      const buttonBounds = activeCustomizerTooltipButton.getBoundingClientRect();
+      const tooltipWidth = customizerTooltip.offsetWidth;
+      const tooltipHeight = customizerTooltip.offsetHeight;
+      const gap = 9;
+      let left = buttonBounds.right + gap;
+      if (left + tooltipWidth > window.innerWidth - 8) {
+        left = Math.max(8, window.innerWidth - tooltipWidth - 8);
+      }
+      const centeredTop = buttonBounds.top + (buttonBounds.height - tooltipHeight) / 2;
+      const top = Math.min(Math.max(centeredTop, 8), Math.max(8, window.innerHeight - tooltipHeight - 8));
+      customizerTooltip.style.left = `${left}px`;
+      customizerTooltip.style.top = `${top}px`;
+    }
+
+    function showCustomizerTooltip(button) {
+      activeCustomizerTooltipButton = button;
+      customizerTooltip.textContent = button.getAttribute("data-tooltip");
+      customizerTooltip.hidden = false;
+      positionCustomizerTooltip();
+    }
+
+    function hideCustomizerTooltip(button) {
+      if (activeCustomizerTooltipButton === button) {
+        activeCustomizerTooltipButton = null;
+        customizerTooltip.hidden = true;
+      }
+    }
+
+    document.querySelectorAll(".customizer-toggle[data-tooltip]").forEach(function (button) {
+      button.addEventListener("mouseenter", function () {
+        showCustomizerTooltip(button);
+      });
+      button.addEventListener("mouseleave", function () {
+        if (document.activeElement !== button) {
+          hideCustomizerTooltip(button);
+        }
+      });
+      button.addEventListener("focus", function () {
+        showCustomizerTooltip(button);
+      });
+      button.addEventListener("blur", function () {
+        if (!button.matches(":hover")) {
+          hideCustomizerTooltip(button);
+        }
+      });
+    });
+    panel.addEventListener("scroll", positionCustomizerTooltip, { passive: true });
+    window.addEventListener("resize", positionCustomizerTooltip);
+
+    function formatCoordinate(value, positiveHemisphere, negativeHemisphere) {
+      const absoluteValue = Math.abs(value);
+      let degrees = Math.floor(absoluteValue);
+      let minutes = Math.floor((absoluteValue - degrees) * 60);
+      let seconds = Math.round(((absoluteValue - degrees) * 60 - minutes) * 60);
+      if (seconds === 60) {
+        seconds = 0;
+        minutes += 1;
+      }
+      if (minutes === 60) {
+        minutes = 0;
+        degrees += 1;
+      }
+      const hemisphere = value < 0 ? negativeHemisphere : positiveHemisphere;
+      return `${degrees}° ${String(minutes).padStart(2, "0")}′ ${String(seconds).padStart(2, "0")}″ ${hemisphere}`;
+    }
+
+    map.on("mousemove", function (event) {
+      cursorCoordinate.textContent = `${formatCoordinate(event.lngLat.lat, "N", "S")} ${formatCoordinate(event.lngLat.lng, "E", "W")}`;
+    });
+
+    function setPanelOpen(isOpen) {
+      panel.classList.toggle("is-open", isOpen);
+      mapShell.classList.toggle("panel-open", isOpen);
+      panel.setAttribute("aria-hidden", String(!isOpen));
+      panelToggle.setAttribute("aria-expanded", String(isOpen));
+      panelToggle.setAttribute("aria-label", isOpen ? "Zatvori izbornik" : "Otvori izbornik");
+      panelClose.disabled = !isOpen;
+      panelClose.setAttribute("aria-hidden", String(!isOpen));
+    }
+
+    panelToggle.addEventListener("click", function () {
+      setPanelOpen(panelToggle.getAttribute("aria-expanded") !== "true");
+    });
+
+    panelClose.addEventListener("click", function () {
+      setPanelOpen(false);
+      panelToggle.focus();
+    });
+
+    function activateTab(selectedTab) {
+      tabs.forEach(function (tab) {
+        const isSelected = tab === selectedTab;
+        tab.setAttribute("aria-selected", String(isSelected));
+        tab.tabIndex = isSelected ? 0 : -1;
+        document.getElementById(tab.getAttribute("aria-controls")).hidden = !isSelected;
+      });
+    }
+
+    tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        activateTab(tab);
+      });
+      tab.addEventListener("keydown", function (event) {
+        const currentIndex = tabs.indexOf(tab);
+        let nextIndex;
+        if (event.key === "ArrowRight") {
+          nextIndex = (currentIndex + 1) % tabs.length;
+        } else if (event.key === "ArrowLeft") {
+          nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        } else if (event.key === "Home") {
+          nextIndex = 0;
+        } else if (event.key === "End") {
+          nextIndex = tabs.length - 1;
+        } else {
+          return;
+        }
+        event.preventDefault();
+        tabs[nextIndex].focus();
+        activateTab(tabs[nextIndex]);
+      });
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && panelToggle.getAttribute("aria-expanded") === "true") {
+        setPanelOpen(false);
+        panelToggle.focus();
+      }
+    });
+
+    locateButton.addEventListener("click", function () {
+      if (locationMarker) {
+        locationMarker.remove();
+        locationMarker = null;
+        locateButton.setAttribute("aria-pressed", "false");
+        locateButton.setAttribute("aria-label", "Moja lokacija");
+        return;
+      }
+
+      locationMessage.hidden = true;
+
+      if (!navigator.geolocation) {
+        locationMessage.textContent = "Your browser does not support location services.";
+        locationMessage.hidden = false;
+        return;
+      }
+
+      locateButton.disabled = true;
+      locateButton.setAttribute("aria-busy", "true");
+      navigator.geolocation.getCurrentPosition(function (position) {
+        const coordinates = [position.coords.longitude, position.coords.latitude];
+        const markerElement = document.createElement("div");
+        markerElement.className = "user-location-marker";
+
+        if (locationMarker) {
+          locationMarker.remove();
+        }
+        locationMarker = new maplibregl.Marker({ element: markerElement })
+          .setLngLat(coordinates)
+          .addTo(map);
+        locationMarker.getElement().setAttribute("aria-label", "Your current location");
+        locateButton.setAttribute("aria-pressed", "true");
+        locateButton.setAttribute("aria-label", "Ukloni moju lokaciju");
+        map.flyTo({
+          center: coordinates,
+          zoom: Math.max(map.getZoom(), 13),
+          essential: true
+        });
+        locateButton.disabled = false;
+        locateButton.removeAttribute("aria-busy");
+      }, function (error) {
+        if (error.code === 1) {
+          locationMessage.textContent = "Location access was denied. Allow it in your browser settings and try again.";
+        } else if (error.code === 2) {
+          locationMessage.textContent = "Your location is unavailable. Check your device's location services and try again.";
+        } else if (error.code === 3) {
+          locationMessage.textContent = "The location request timed out. Please try again.";
+        } else {
+          locationMessage.textContent = "Couldn't get your location. Please try again.";
+        }
+        locationMessage.hidden = false;
+        locateButton.disabled = false;
+        locateButton.removeAttribute("aria-busy");
+      }, {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0
+      });
+    });
+
+    map.on("error", function (event) {
+      if (event.sourceId === "mapterhorn-dem") {
+        return;
+      }
+      document.getElementById("map-error").hidden = false;
+    });
+    map.on("load", function () {
+      document.getElementById("map-error").hidden = true;
+      // Start collapsed; MapLibre expands this panel when its toggle is clicked.
+      document.querySelector(".maplibregl-ctrl-attrib").classList.remove("maplibregl-compact-show");
+      syncTerrainLayer();
+      ensureMeasurementLayers();
+    });
+
+    let measurementPressPoint = null;
+    measurementButton.addEventListener("click", function () {
+      setDistanceMeasurementEnabled(!distanceMeasurementEnabled);
+    });
+    map.on("mousedown", function (event) {
+      if (!distanceMeasurementEnabled || measurementComplete) {
+        return;
+      }
+      if (!measurementStart) {
+        measurementStart = event.lngLat;
+        measurementClickStarted = true;
+      } else {
+        measurementClickStarted = false;
+      }
+      measurementEnd = event.lngLat;
+      measurementDragging = true;
+      measurementMoved = false;
+      measurementPressPoint = event.point;
+      updateMeasurementSource();
+    });
+    map.on("mousemove", function (event) {
+      if (!distanceMeasurementEnabled || !measurementStart || measurementComplete) {
+        return;
+      }
+      if (measurementDragging && measurementPressPoint) {
+        const deltaX = event.point.x - measurementPressPoint.x;
+        const deltaY = event.point.y - measurementPressPoint.y;
+        if (Math.hypot(deltaX, deltaY) > 3) {
+          measurementMoved = true;
+        }
+      }
+      measurementEnd = event.lngLat;
+      updateMeasurementSource();
+    });
+    map.on("mouseup", function (event) {
+      if (!distanceMeasurementEnabled || !measurementDragging) {
+        return;
+      }
+      measurementEnd = event.lngLat;
+      measurementDragging = false;
+      if (measurementMoved) {
+        measurementComplete = true;
+        measurementClickStarted = false;
+        suppressMeasurementClick = true;
+      }
+      updateMeasurementSource();
+    });
+    map.on("click", function (event) {
+      if (!distanceMeasurementEnabled) {
+        return;
+      }
+      if (suppressMeasurementClick) {
+        suppressMeasurementClick = false;
+        return;
+      }
+      if (measurementComplete) {
+        clearDistanceMeasurement();
+        return;
+      }
+      if (!measurementStart) {
+        measurementStart = event.lngLat;
+        measurementEnd = event.lngLat;
+        measurementComplete = false;
+      } else if (measurementClickStarted) {
+        measurementEnd = measurementStart;
+        measurementClickStarted = false;
+      } else {
+        measurementEnd = event.lngLat;
+        measurementComplete = true;
+      }
+      updateMeasurementSource();
+    });
+
+    document.getElementById("zoom-in").addEventListener("click", function () {
+      map.zoomIn({ duration: 350 });
+    });
+    document.getElementById("zoom-out").addEventListener("click", function () {
+      map.zoomOut({ duration: 350 });
+    });
+    }
+
+    initializeMap().catch(function (error) {
+      console.error("Could not initialize the map.", error);
+      const mapError = document.getElementById("map-error");
+      mapError.textContent = "Map tiles could not be loaded. Check your internet connection and refresh the page.";
+      mapError.hidden = false;
+    });
+  </script>
+</body>
+</html>
