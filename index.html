@@ -1486,7 +1486,7 @@
       const right = radarMercatorX(paddedEast);
       const top = radarMercatorY(paddedNorth);
       const bottom = radarMercatorY(paddedSouth);
-      const width = 1024;
+      const width = 2048;
       const height = Math.round(width * (bottom - top) / (right - left));
       const canvas = document.createElement("canvas");
       canvas.width = width;
@@ -1509,19 +1509,40 @@
       }
 
       let renderedGates = 0;
+      const rayCenters = [];
       for (let ray = 0; ray < rayCount; ray++) {
-        let startAzimuth = azimuths.starts[ray];
-        let stopAzimuth = azimuths.stops[ray];
-        if (stopAzimuth < startAzimuth) {
-          stopAzimuth += 360;
+        let start = azimuths.starts[ray];
+        let stop = azimuths.stops[ray];
+        while (stop < start) {
+          stop += 360;
         }
+        let center = (start + stop) / 2;
+        if (rayCenters.length && center <= rayCenters[rayCenters.length - 1]) {
+          center += 360;
+        }
+        rayCenters.push(center);
+      }
+
+      for (let ray = 0; ray < rayCount; ray++) {
+        const previousCenter = ray === 0
+          ? rayCenters[rayCount - 1] - 360
+          : rayCenters[ray - 1];
+        const nextCenter = ray === rayCount - 1
+          ? rayCenters[0] + 360
+          : rayCenters[ray + 1];
+        const rayStart = (previousCenter + rayCenters[ray]) / 2;
+        const rayStop = (rayCenters[ray] + nextCenter) / 2;
+        const azimuthOverlap = (rayStop - rayStart) * 0.025;
+        const startAzimuth = rayStart - azimuthOverlap;
+        const stopAzimuth = rayStop + azimuthOverlap;
         for (let bin = 0; bin < binsPerRay; bin++) {
           const raw = Number(rawValues[ray * binsPerRay + bin]);
           if (raw === noData || raw === undetect) {
             continue;
           }
-          const innerRange = rangeStartMeters + bin * rangeScaleMeters;
-          const outerRange = innerRange + rangeScaleMeters;
+          const gateOverlap = rangeScaleMeters * 0.08;
+          const innerRange = Math.max(0, rangeStartMeters + bin * rangeScaleMeters - gateOverlap);
+          const outerRange = rangeStartMeters + (bin + 1) * rangeScaleMeters + gateOverlap;
           const corners = [
             gateCorner(startAzimuth, innerRange),
             gateCorner(startAzimuth, outerRange),
@@ -1602,7 +1623,11 @@
           id: bilogoraRadarLayerId,
           type: "raster",
           source: bilogoraRadarSourceId,
-          paint: { "raster-opacity": 0.85, "raster-fade-duration": 0 }
+          paint: {
+            "raster-opacity": 0.85,
+            "raster-fade-duration": 0,
+            "raster-resampling": "nearest"
+          }
         }, firstRoad ? firstRoad.id : (firstSymbol ? firstSymbol.id : undefined));
       }
     }
